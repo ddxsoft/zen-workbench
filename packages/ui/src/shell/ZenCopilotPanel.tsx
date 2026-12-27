@@ -3,7 +3,14 @@ import {
   WorkbenchClient,
   type WorkbenchCredentials,
 } from '@zen-agent/workbench-sdk';
+import { ApprovalQueue } from '../features/approvals/ApprovalQueue.js';
+import { InteractionCard } from '../features/approvals/InteractionCard.js';
+import { StopDirectiveBanner } from '../features/approvals/StopDirectiveBanner.js';
 import { ConnectUnlockView } from '../features/auth/ConnectUnlockView.js';
+import { ChatTimeline } from '../features/chat/ChatTimeline.js';
+import { TurnComposer } from '../features/chat/TurnComposer.js';
+import { LiveMultiHandleStrip } from '../features/live-runs/LiveMultiHandleStrip.js';
+import { StagePillBar } from '../features/stages/StagePillBar.js';
 import type { WorkbenchHostContextChip, WorkbenchHostPlugin } from '../plugins/types.js';
 import { useWorkbenchStore } from '../store/workbenchStore.js';
 
@@ -16,22 +23,24 @@ export interface ZenCopilotPanelProps {
   plugins?: WorkbenchHostPlugin[];
 }
 
-/**
- * Compact single-column (380-460px) embedded Copilot shell for downstream
- * domain studios (in-page React import or top-level `/embed` WebView window;
- * never `<iframe>`, preserving `X-Frame-Options: DENY` and `frame-ancestors 'none'`).
- */
 export function ZenCopilotPanel({
   client,
   initialCredentials,
   defaultBaseUrl = '/api/workbench/v1',
   externalScope,
   hostContextChips = [],
+  plugins = [],
 }: ZenCopilotPanelProps) {
   const connected = useWorkbenchStore((s) => s.connected);
   const authNotice = useWorkbenchStore((s) => s.authNotice);
   const initClient = useWorkbenchStore((s) => s.initClient);
   const connectWithCredentials = useWorkbenchStore((s) => s.connectWithCredentials);
+  const sessions = useWorkbenchStore((s) => s.sessions);
+  const activeSessionId = useWorkbenchStore((s) => s.activeSessionId);
+  const selectSession = useWorkbenchStore((s) => s.selectSession);
+  const pendingApprovals = useWorkbenchStore((s) => s.pendingApprovals);
+  const pendingInteraction = useWorkbenchStore((s) => s.pendingInteraction);
+  const activeStopDirective = useWorkbenchStore((s) => s.streamState.activeStopDirective);
 
   useEffect(() => {
     initClient(client);
@@ -56,14 +65,31 @@ export function ZenCopilotPanel({
       data-testid="zen-copilot-panel"
       className="mx-auto flex h-screen w-full max-w-[460px] min-w-[360px] flex-col border-x border-slate-200 bg-white text-slate-900"
     >
-      <header className="flex items-center justify-between border-b border-slate-200 px-3 py-2 text-xs font-semibold">
-        <span>Zen Copilot</span>
-        {externalScope && (
-          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-normal text-slate-600">
-            scope:{externalScope}
-          </span>
-        )}
+      <header className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-2 text-xs">
+        <span className="font-semibold">Zen Copilot</span>
+        <div className="flex items-center gap-1.5">
+          {sessions.length > 0 && (
+            <select
+              aria-label="Active Session"
+              value={activeSessionId ?? ''}
+              onChange={(e) => void selectSession(e.target.value)}
+              className="max-w-36 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px]"
+            >
+              {sessions.map((s) => (
+                <option key={s.session_id} value={s.session_id}>
+                  {s.title || s.session_id.slice(0, 8)}
+                </option>
+              ))}
+            </select>
+          )}
+          {externalScope && (
+            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+              scope:{externalScope}
+            </span>
+          )}
+        </div>
       </header>
+
       {hostContextChips.length > 0 && (
         <div className="flex flex-wrap gap-1 border-b border-slate-100 bg-slate-50 px-3 py-1.5">
           {hostContextChips.map((chip) => (
@@ -77,9 +103,22 @@ export function ZenCopilotPanel({
           ))}
         </div>
       )}
-      <div className="flex-1 overflow-y-auto p-3 text-xs text-slate-600">
-        Compact Copilot Workspace
-      </div>
+
+      <StagePillBar />
+
+      {(activeStopDirective || pendingApprovals.length > 0 || pendingInteraction?.interaction) && (
+        <div className="space-y-2 border-b border-slate-200 bg-slate-50 px-3 py-2">
+          {activeStopDirective && <StopDirectiveBanner directive={activeStopDirective} />}
+          <ApprovalQueue approvals={pendingApprovals} />
+          {activeSessionId && (
+            <InteractionCard sessionId={activeSessionId} pending={pendingInteraction} />
+          )}
+        </div>
+      )}
+
+      <ChatTimeline plugins={plugins} />
+      <LiveMultiHandleStrip />
+      <TurnComposer />
     </div>
   );
 }

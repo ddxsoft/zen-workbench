@@ -4,7 +4,17 @@ import {
   WorkbenchClient,
   type WorkbenchCredentials,
 } from '@zen-agent/workbench-sdk';
+import { ApprovalQueue } from '../features/approvals/ApprovalQueue.js';
+import { InteractionCard } from '../features/approvals/InteractionCard.js';
+import { StopDirectiveBanner } from '../features/approvals/StopDirectiveBanner.js';
 import { ConnectUnlockView } from '../features/auth/ConnectUnlockView.js';
+import { ChatTimeline } from '../features/chat/ChatTimeline.js';
+import { TurnComposer } from '../features/chat/TurnComposer.js';
+import { ReadonlyFilesPanel } from '../features/files/ReadonlyFilesPanel.js';
+import { WorkbenchHeader } from '../features/header/WorkbenchHeader.js';
+import { LiveMultiHandleStrip } from '../features/live-runs/LiveMultiHandleStrip.js';
+import { SessionSidebar } from '../features/sessions/SessionSidebar.js';
+import { StagePillBar } from '../features/stages/StagePillBar.js';
 import type { WorkbenchHostPlugin } from '../plugins/types.js';
 import { useWorkbenchStore } from '../store/workbenchStore.js';
 
@@ -16,11 +26,14 @@ export interface ZenWorkbenchAppProps {
   plugins?: WorkbenchHostPlugin[];
 }
 
-/**
- * Full three-pane personal workbench shell (`/` route).
- * Tasks 9–11 wire Header, Sessions, Stage Pill Bar, Stop-Directive Banner,
- * Approvals/Interactions, Streaming Chat, Live Multi-Handle Strip, and 5 Inspector Tabs.
- */
+const BUILTIN_TABS = [
+  { id: 'files', label: 'Files' },
+  { id: 'runs', label: 'Runs' },
+  { id: 'skills', label: 'Skills' },
+  { id: 'mcp', label: 'MCP' },
+  { id: 'memory', label: 'Memory & Ops' },
+] as const;
+
 export function ZenWorkbenchApp({
   client,
   registry,
@@ -34,7 +47,13 @@ export function ZenWorkbenchApp({
   const dismissBannerError = useWorkbenchStore((s) => s.dismissBannerError);
   const initClient = useWorkbenchStore((s) => s.initClient);
   const connectWithCredentials = useWorkbenchStore((s) => s.connectWithCredentials);
-  const capabilities = useWorkbenchStore((s) => s.capabilities);
+  const activeSessionId = useWorkbenchStore((s) => s.activeSessionId);
+  const pendingApprovals = useWorkbenchStore((s) => s.pendingApprovals);
+  const pendingInteraction = useWorkbenchStore((s) => s.pendingInteraction);
+  const activeStopDirective = useWorkbenchStore((s) => s.streamState.activeStopDirective);
+  const inspectorOpen = useWorkbenchStore((s) => s.inspectorOpen);
+  const activeInspectorTab = useWorkbenchStore((s) => s.activeInspectorTab);
+  const setActiveInspectorTab = useWorkbenchStore((s) => s.setActiveInspectorTab);
 
   useEffect(() => {
     initClient(client, registry);
@@ -54,28 +73,16 @@ export function ZenWorkbenchApp({
     );
   }
 
+  const pluginTabs = plugins.flatMap((p) => p.inspectorTabs ?? []);
+
   return (
     <div className="flex h-screen flex-col bg-slate-50 text-slate-900">
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4">
-        <div className="flex items-center gap-2 text-sm font-semibold">
-          <span>Zen Workbench</span>
-          {capabilities && (
-            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-normal text-slate-600">
-              {capabilities.edition}
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          {plugins.map((plugin) =>
-            plugin.headerActions ? <div key={plugin.id}>{plugin.headerActions()}</div> : null
-          )}
-        </div>
-      </header>
+      <WorkbenchHeader plugins={plugins} />
 
       {bannerError && (
         <div
           role="alert"
-          className="flex items-center justify-between bg-rose-50 px-4 py-1.5 text-xs text-rose-800 border-b border-rose-200"
+          className="flex items-center justify-between border-b border-rose-200 bg-rose-50 px-4 py-1.5 text-xs text-rose-800"
         >
           <span>{bannerError}</span>
           <button
@@ -89,15 +96,78 @@ export function ZenWorkbenchApp({
       )}
 
       <div className="flex min-h-0 flex-1">
-        <aside className="w-60 shrink-0 border-r border-slate-200 bg-white p-3 text-xs text-slate-600">
-          Sessions sidebar
-        </aside>
-        <main className="flex min-w-0 flex-1 flex-col p-4 text-sm">
-          Main workspace ready
+        <SessionSidebar plugins={plugins} />
+
+        <main className="flex min-w-0 flex-1 flex-col bg-slate-50">
+          <StagePillBar />
+
+          {(activeStopDirective || pendingApprovals.length > 0 || pendingInteraction?.interaction) && (
+            <div className="space-y-2 border-b border-slate-200 bg-white px-4 py-2.5">
+              {activeStopDirective && (
+                <StopDirectiveBanner
+                  directive={activeStopDirective}
+                  onInspectRun={() => setActiveInspectorTab('runs')}
+                />
+              )}
+              <ApprovalQueue approvals={pendingApprovals} />
+              {activeSessionId && (
+                <InteractionCard sessionId={activeSessionId} pending={pendingInteraction} />
+              )}
+            </div>
+          )}
+
+          <ChatTimeline plugins={plugins} />
+          <LiveMultiHandleStrip />
+          <TurnComposer />
         </main>
-        <aside className="w-80 shrink-0 border-l border-slate-200 bg-white p-3 text-xs text-slate-600">
-          Inspector
-        </aside>
+
+        {inspectorOpen && (
+          <aside className="flex w-88 shrink-0 flex-col border-l border-slate-200 bg-white">
+            <div className="flex overflow-x-auto border-b border-slate-200 px-2 pt-1.5 text-[11px]">
+              {BUILTIN_TABS.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveInspectorTab(tab.id)}
+                  className={`whitespace-nowrap border-b-2 px-2.5 py-1.5 font-medium ${
+                    activeInspectorTab === tab.id
+                      ? 'border-slate-900 text-slate-900'
+                      : 'border-transparent text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+              {pluginTabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveInspectorTab(tab.id)}
+                  className={`whitespace-nowrap border-b-2 px-2.5 py-1.5 font-medium ${
+                    activeInspectorTab === tab.id
+                      ? 'border-slate-900 text-slate-900'
+                      : 'border-transparent text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              {activeInspectorTab === 'files' && <ReadonlyFilesPanel />}
+              {activeInspectorTab !== 'files' &&
+                (() => {
+                  const found = pluginTabs.find((t) => t.id === activeInspectorTab);
+                  if (found) return found.render({ sessionId: activeSessionId });
+                  return (
+                    <p className="p-3 text-xs text-slate-400">
+                      Inspector tab ({activeInspectorTab}) ready for Milestone 5 wiring.
+                    </p>
+                  );
+                })()}
+            </div>
+          </aside>
+        )}
       </div>
     </div>
   );

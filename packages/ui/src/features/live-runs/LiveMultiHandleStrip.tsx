@@ -1,0 +1,131 @@
+import { useState } from 'react';
+import { ChevronDown, ChevronUp, ExternalLink, Terminal, XCircle } from 'lucide-react';
+import { useWorkbenchStore } from '../../store/workbenchStore.js';
+
+/**
+ * Persistent expandable bar above the composer merging async shell handles
+ * (`/shell-runs`) and managed program runs (`/programs/runs`) with SSE
+ * `wakeup_disposition` projection. One-click cancel is exposed ONLY for shell
+ * handles (`POST /sessions/:id/shell-runs/:handle_id/cancel`).
+ */
+export function LiveMultiHandleStrip() {
+  const client = useWorkbenchStore((s) => s.client);
+  const activeSessionId = useWorkbenchStore((s) => s.activeSessionId);
+  const shellRuns = useWorkbenchStore((s) => s.shellRuns);
+  const programRuns = useWorkbenchStore((s) => s.programRuns);
+  const wakeupByHandle = useWorkbenchStore((s) => s.streamState.wakeupByHandle);
+  const refreshActiveSession = useWorkbenchStore((s) => s.refreshActiveSession);
+  const setActiveInspectorTab = useWorkbenchStore((s) => s.setActiveInspectorTab);
+
+  const [expanded, setExpanded] = useState(false);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
+
+  const activeShells = shellRuns?.active ?? [];
+  const recentShells = shellRuns?.recent_completed ?? [];
+  const totalCount = activeShells.length + recentShells.length + programRuns.length;
+
+  if (totalCount === 0) return null;
+
+  const cancelShell = async (handleId: string) => {
+    if (!client || !activeSessionId) return;
+    setCancellingId(handleId);
+    try {
+      await client.cancelShellRun(activeSessionId, handleId);
+      await refreshActiveSession();
+    } finally {
+      setCancellingId(null);
+    }
+  };
+
+  return (
+    <div
+      data-testid="live-multi-handle-strip"
+      className="border-t border-slate-200 bg-slate-100/80 text-xs"
+    >
+      <div className="flex items-center justify-between px-3 py-1.5">
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          className="inline-flex items-center gap-1.5 font-medium text-slate-700"
+        >
+          <Terminal className="h-3.5 w-3.5 text-slate-500" />
+          <span>
+            Live Handles: {activeShells.length} active shell, {programRuns.length} program runs
+          </span>
+          {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveInspectorTab('runs')}
+          className="inline-flex items-center gap-1 text-[11px] text-sky-700 hover:underline"
+        >
+          <span>Inspector</span>
+          <ExternalLink className="h-3 w-3" />
+        </button>
+      </div>
+
+      {expanded && (
+        <div className="max-h-40 space-y-1.5 overflow-y-auto border-t border-slate-200 bg-white px-3 py-2">
+          {activeShells.map((sh) => {
+            const wakeup = wakeupByHandle[sh.handle_id];
+            return (
+              <div
+                key={sh.handle_id}
+                className="flex items-center justify-between gap-2 rounded border border-slate-200 px-2 py-1"
+              >
+                <div className="min-w-0 flex-1">
+                  <span className="font-mono text-[11px] font-medium text-slate-800">
+                    [shell] {sh.command_preview}
+                  </span>
+                  <span className="ml-2 text-[10px] text-slate-500">
+                    {sh.status} · {sh.elapsed_ms}ms
+                  </span>
+                  {wakeup && (
+                    <span className="ml-2 rounded bg-sky-100 px-1 py-0.5 font-mono text-[10px] text-sky-800">
+                      wakeup:{wakeup}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={cancellingId === sh.handle_id}
+                  onClick={() => void cancelShell(sh.handle_id)}
+                  className="inline-flex items-center gap-1 rounded border border-rose-300 bg-rose-50 px-2 py-0.5 text-[10px] font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                >
+                  <XCircle className="h-3 w-3" />
+                  <span>Cancel Shell</span>
+                </button>
+              </div>
+            );
+          })}
+
+          {programRuns.slice(0, 5).map((run) => {
+            const wakeup = wakeupByHandle[run.run_id];
+            return (
+              <div
+                key={run.run_id}
+                className="flex items-center justify-between gap-2 rounded border border-slate-200 px-2 py-1"
+              >
+                <div className="min-w-0 flex-1 truncate">
+                  <span className="font-mono text-[11px] font-medium text-slate-800">
+                    [program] {run.program_id} {run.subcommand}
+                  </span>
+                  <span className="ml-2 text-[10px] text-slate-500">
+                    {run.state}
+                    {run.outcome ? ` (${run.outcome})` : ''}
+                  </span>
+                  {wakeup && (
+                    <span className="ml-2 rounded bg-sky-100 px-1 py-0.5 font-mono text-[10px] text-sky-800">
+                      wakeup:{wakeup}
+                    </span>
+                  )}
+                </div>
+                <span className="text-[10px] text-slate-400">Use turn cancel/interrupt</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

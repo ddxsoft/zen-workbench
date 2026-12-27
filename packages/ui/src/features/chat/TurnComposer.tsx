@@ -1,0 +1,110 @@
+import { useState, type FormEvent } from 'react';
+import { OctagonX, Send, Square } from 'lucide-react';
+import { useWorkbenchStore } from '../../store/workbenchStore.js';
+
+export function TurnComposer() {
+  const client = useWorkbenchStore((s) => s.client);
+  const activeSessionId = useWorkbenchStore((s) => s.activeSessionId);
+  const createSession = useWorkbenchStore((s) => s.createSession);
+  const refreshActiveSession = useWorkbenchStore((s) => s.refreshActiveSession);
+
+  const [prompt, setPrompt] = useState('');
+  const [subagentPreset, setSubagentPreset] = useState('');
+  const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    const text = prompt.trim();
+    if (!client || !text) return;
+    setSubmitting(true);
+    try {
+      let sid = activeSessionId;
+      if (!sid) {
+        const created = await createSession(text.slice(0, 48));
+        sid = created?.session_id ?? null;
+      }
+      if (!sid) return;
+      const res = await client.submitTurn(sid, {
+        prompt: text,
+        subagent_preset: subagentPreset.trim() || undefined,
+      });
+      setActiveTurnId(res.turn_id);
+      setPrompt('');
+      await refreshActiveSession();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCancelTurn = async () => {
+    if (!client || !activeSessionId || !activeTurnId) return;
+    await client.cancelTurn(activeSessionId, activeTurnId, { reason: 'user cancelled from workbench' });
+    setActiveTurnId(null);
+    await refreshActiveSession();
+  };
+
+  const handleInterrupt = async () => {
+    if (!client || !activeSessionId) return;
+    await client.interruptSession(activeSessionId);
+    setActiveTurnId(null);
+    await refreshActiveSession();
+  };
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="border-t border-slate-200 bg-white px-3 py-2.5"
+    >
+      <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
+        <input
+          type="text"
+          value={subagentPreset}
+          onChange={(e) => setSubagentPreset(e.target.value)}
+          placeholder="Optional subagent preset"
+          className="w-48 rounded border border-slate-200 px-2 py-0.5 text-[11px] focus:border-slate-500 focus:outline-none"
+        />
+        <div className="flex items-center gap-1.5">
+          {activeTurnId && (
+            <button
+              type="button"
+              onClick={() => void handleCancelTurn()}
+              className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-900 hover:bg-amber-100"
+            >
+              <Square className="h-3 w-3" />
+              <span>Cancel Turn</span>
+            </button>
+          )}
+          {activeSessionId && (
+            <button
+              type="button"
+              onClick={() => void handleInterrupt()}
+              className="inline-flex items-center gap-1 rounded border border-rose-300 bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-800 hover:bg-rose-100"
+            >
+              <OctagonX className="h-3 w-3" />
+              <span>Interrupt</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="flex gap-2">
+        <textarea
+          rows={2}
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+          placeholder="Send a message to zen-personal..."
+          className="flex-1 resize-none rounded-md border border-slate-300 px-3 py-2 text-xs focus:border-slate-900 focus:outline-none"
+        />
+        <button
+          type="submit"
+          disabled={submitting || !prompt.trim()}
+          className="inline-flex items-center gap-1.5 self-end rounded-md bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+        >
+          <Send className="h-3.5 w-3.5" />
+          <span>Send</span>
+        </button>
+      </div>
+    </form>
+  );
+}
