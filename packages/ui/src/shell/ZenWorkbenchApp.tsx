@@ -13,7 +13,11 @@ import { TurnComposer } from '../features/chat/TurnComposer.js';
 import { ReadonlyFilesPanel } from '../features/files/ReadonlyFilesPanel.js';
 import { WorkbenchHeader } from '../features/header/WorkbenchHeader.js';
 import { LiveMultiHandleStrip } from '../features/live-runs/LiveMultiHandleStrip.js';
+import { McpPanel } from '../features/mcp/McpPanel.js';
+import { OpsAndMetricsPanel } from '../features/ops/OpsAndMetricsPanel.js';
 import { SessionSidebar } from '../features/sessions/SessionSidebar.js';
+import { RunsAndArtifactsPanel } from '../features/shell-programs/RunsAndArtifactsPanel.js';
+import { SkillsPanel } from '../features/skills/SkillsPanel.js';
 import { StagePillBar } from '../features/stages/StagePillBar.js';
 import type { WorkbenchHostPlugin } from '../plugins/types.js';
 import { useWorkbenchStore } from '../store/workbenchStore.js';
@@ -159,15 +163,18 @@ export function ZenWorkbenchApp({
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto">
               {activeInspectorTab === 'files' && <ReadonlyFilesPanel />}
-              {activeInspectorTab !== 'files' &&
+              {activeInspectorTab === 'runs' && <RunsAndArtifactsPanel />}
+              {activeInspectorTab === 'skills' && <SkillsPanel />}
+              {activeInspectorTab === 'mcp' && <McpPanel />}
+              {activeInspectorTab === 'memory' && (
+                <OpsAndMetricsPanel
+                  defaultExternalScope={plugins.find((p) => p.externalScope)?.externalScope}
+                />
+              )}
+              {!BUILTIN_TABS.some((t) => t.id === activeInspectorTab) &&
                 (() => {
                   const found = pluginTabs.find((t) => t.id === activeInspectorTab);
-                  if (found) return found.render({ sessionId: activeSessionId });
-                  return (
-                    <p className="p-3 text-xs text-slate-400">
-                      Inspector tab ({activeInspectorTab}) ready for Milestone 5 wiring.
-                    </p>
-                  );
+                  return found ? found.render({ sessionId: activeSessionId }) : null;
                 })()}
             </div>
           </aside>

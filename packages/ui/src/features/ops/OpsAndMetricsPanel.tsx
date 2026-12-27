@@ -1,0 +1,154 @@
+import { useEffect, useState } from 'react';
+import { BarChart3, Shield, Trash2 } from 'lucide-react';
+import type { OpsMetricsResponse, RememberedApprovalItem } from '@zen-agent/workbench-sdk';
+import { useWorkbenchStore } from '../../store/workbenchStore.js';
+import { MemoryPanel } from '../memory/MemoryPanel.js';
+
+export interface OpsAndMetricsPanelProps {
+  defaultExternalScope?: string;
+}
+
+/**
+ * Combined Memory Governance + Remembered Approvals + ExecPolicy + lightweight
+ * CSS/SVG `zen.ops.metrics/v1` telemetry dashboard (zero heavy charting deps).
+ */
+export function OpsAndMetricsPanel({ defaultExternalScope }: OpsAndMetricsPanelProps) {
+  const client = useWorkbenchStore((s) => s.client);
+  const reportError = useWorkbenchStore((s) => s.reportError);
+
+  const [remembered, setRemembered] = useState<RememberedApprovalItem[]>([]);
+  const [execpolicy, setExecpolicy] = useState<Record<string, unknown> | null>(null);
+  const [metrics, setMetrics] = useState<OpsMetricsResponse | null>(null);
+
+  const refreshOps = async () => {
+    if (!client) return;
+    try {
+      const [rem, ep, met] = await Promise.all([
+        client.listRememberedApprovals().catch(() => null),
+        client.getOpsExecpolicy().catch(() => null),
+        client.getOpsMetrics().catch(() => null),
+      ]);
+      if (rem) setRemembered(rem.items);
+      if (ep) setExecpolicy(ep);
+      if (met) setMetrics(met);
+    } catch (err) {
+      reportError(err, 'Failed to load ops metrics');
+    }
+  };
+
+  useEffect(() => {
+    void refreshOps();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [client]);
+
+  const handleRevoke = async (id: string) => {
+    if (!client) return;
+    try {
+      await client.revokeRememberedApproval(id);
+      await refreshOps();
+    } catch (err) {
+      reportError(err, 'Failed to revoke remembered approval');
+    }
+  };
+
+  const tokensByModel = Array.isArray(metrics?.tokens_by_model)
+    ? (metrics.tokens_by_model as Array<{ model?: string; total_tokens?: number }>)
+    : [];
+  const maxTokens = Math.max(
+    1,
+    ...tokensByModel.map((row) => (typeof row.total_tokens === 'number' ? row.total_tokens : 0))
+  );
+
+  return (
+    <div data-testid="ops-metrics-panel" className="space-y-4 p-3 text-xs">
+      <MemoryPanel defaultExternalScope={defaultExternalScope} />
+
+      <section className="space-y-2 border-t border-slate-200 pt-3">
+        <h3 className="flex items-center gap-1.5 font-semibold text-slate-700">
+          <BarChart3 className="h-3.5 w-3.5" />
+          <span>Telemetry (zen.ops.metrics/v1)</span>
+        </h3>
+        {metrics ? (
+          <div data-testid="ops-metrics-dashboard" className="space-y-2 rounded border border-slate-200 bg-slate-50 p-2.5">
+            <div className="grid grid-cols-2 gap-2 text-[11px]">
+              <div className="rounded bg-white p-2 border border-slate-200">
+                <div className="text-[10px] text-slate-500">Approval Wait p50 / max</div>
+                <div className="font-mono font-semibold text-slate-900">
+                  {String(metrics.approval_wait_p50_ms ?? 0)}ms /{' '}
+                  {String(metrics.approval_wait_max_ms ?? 0)}ms
+                </div>
+              </div>
+              <div className="rounded bg-white p-2 border border-slate-200">
+                <div className="text-[10px] text-slate-500">Autonomy Duration</div>
+                <div className="font-mono font-semibold text-slate-900">
+                  {String(metrics.continuous_autonomy_ms ?? 0)}ms
+                </div>
+              </div>
+            </div>
+
+            {tokensByModel.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-[10px] font-medium text-slate-600">Token Usage by Model</div>
+                {tokensByModel.map((row, idx) => {
+                  const total = typeof row.total_tokens === 'number' ? row.total_tokens : 0;
+                  const pct = Math.max(4, Math.round((total / maxTokens) * 100));
+                  return (
+                    <div key={`${row.model ?? 'model'}-${idx}`} className="space-y-0.5">
+                      <div className="flex justify-between font-mono text-[10px]">
+                        <span>{row.model ?? 'unknown'}</span>
+                        <span>{total.toLocaleString()}</span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded bg-slate-200">
+                        <div className="h-full bg-slate-900" style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
+          <p className="text-[11px] text-slate-400">Metrics unavailable.</p>
+        )}
+      </section>
+
+      <section className="space-y-1.5 border-t border-slate-200 pt-3">
+        <h3 className="flex items-center gap-1.5 font-semibold text-slate-700">
+          <Shield className="h-3.5 w-3.5" />
+          <span>Remembered Approvals ({remembered.length})</span>
+        </h3>
+        {remembered.length === 0 && (
+          <p className="text-[11px] text-slate-400">No remembered approvals.</p>
+        )}
+        {remembered.map((item) => (
+          <div
+            key={item.remembered_approval_id}
+            className="flex items-center justify-between gap-2 rounded border border-slate-200 p-2"
+          >
+            <div className="min-w-0">
+              <p className="truncate font-mono text-[11px]">{item.pattern_key}</p>
+              <p className="text-[10px] text-slate-500">{item.decision}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleRevoke(item.remembered_approval_id)}
+              className="inline-flex items-center gap-1 rounded border border-rose-300 px-2 py-0.5 text-[10px] text-rose-700 hover:bg-rose-50"
+            >
+              <Trash2 className="h-3 w-3" />
+              <span>Revoke</span>
+            </button>
+          </div>
+        ))}
+      </section>
+
+      {execpolicy && (
+        <section className="space-y-1 border-t border-slate-200 pt-3">
+          <h3 className="font-semibold text-slate-700">Read-Only Shell ExecPolicy</h3>
+          <p className="font-mono text-[10px] text-slate-500">
+            digest: {String(execpolicy.digest ?? 'n/a')}
+          </p>
+        </section>
+      )}
+    </div>
+  );
+}
