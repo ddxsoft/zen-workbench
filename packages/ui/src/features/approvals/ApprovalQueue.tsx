@@ -68,7 +68,8 @@ export function ApprovalQueue({ approvals }: ApprovalQueueProps) {
         const isRemoteMutation = Boolean(
           card.mcp_network_scope ||
             card.mcp_risk_class === 'write_external' ||
-            card.mcp_risk_class === 'vcs_mutation'
+            card.mcp_risk_class === 'vcs_mutation' ||
+            card.mcp_risk_class === 'external_mutation'
         );
         const isBusy = busyId === card.approval_request_id;
         return (
