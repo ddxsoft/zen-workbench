@@ -121,6 +121,29 @@ describe('reduceWorkbenchEvent', () => {
     expect(state.wakeupByHandle['sh-9']).toBe('notified');
   });
 
+  it('reads a nested tool stop even when the projection is not valid JSON', () => {
+    const directive = {
+      category: 'version_conflict', reason: 'stale version', allowed_next_action: 'reload',
+    };
+    const state = reduceWorkbenchEvent(createInitialSessionStreamState(), {
+      schema_version: 'zen.workbench.events/v1',
+      session_id: 's1', sequence_no: 1, event_type: 'ToolCallCompleted',
+      recorded_at: '2026-12-28T00:00:00Z',
+      payload: {
+        tool_call_id: 'call1', output_projection_json: 'truncated',
+        output_json: JSON.stringify({ stop_directive: directive }),
+      },
+    });
+    expect(state.activeStopDirective).toMatchObject(directive);
+    expect(state.stopDirectiveByRunId.call1).toEqual(state.activeStopDirective);
+
+    const malformed = reduceWorkbenchEvent(state, {
+      ...state.events[0]!, sequence_no: 2,
+      payload: { output_json: '{"stop_directive":{"category":"outcome_unknown"}}' },
+    });
+    expect(malformed.activeStopDirective).toEqual(state.activeStopDirective);
+  });
+
   it('connectSessionEventStream forwards Last-Event-ID on reconnect and stops on 401', async () => {
     const seenLastIds: Array<string | undefined> = [];
     const statuses: string[] = [];
@@ -146,6 +169,11 @@ describe('reduceWorkbenchEvent', () => {
             event_type: 'TurnDelta',
             payload: { text: 'hi' },
             recorded_at: '2026-12-27T00:00:00Z',
+          });
+          opts.onEvent({
+            schema_version: 'zen.workbench.events/v1',
+            session_id: 'other', sequence_no: 99, event_type: 'AssistantTurnCompleted',
+            payload: {}, recorded_at: '2026-12-28T00:00:00Z',
           });
           opts.onError(new WorkbenchApiError(503, 'workbench.unavailable', 'transient', true));
           return;

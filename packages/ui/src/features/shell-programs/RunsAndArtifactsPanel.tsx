@@ -7,6 +7,7 @@ import { useWorkbenchStore } from '../../store/workbenchStore.js';
 export function RunsAndArtifactsPanel() {
   const client = useWorkbenchStore((s) => s.client);
   const sessionId = useWorkbenchStore((s) => s.activeSessionId);
+  const embedded = useWorkbenchStore((s) => Boolean(s.host));
   const shellRuns = useWorkbenchStore((s) => s.shellRuns);
   const programRuns = useWorkbenchStore((s) => s.programRuns);
   const stopByRun = useWorkbenchStore((s) => s.streamState.stopDirectiveByRunId);
@@ -59,7 +60,7 @@ export function RunsAndArtifactsPanel() {
 
   return (
     <div data-testid="runs-artifacts-panel" className="space-y-3 p-3 text-xs">
-      <section className="space-y-1.5">
+      {!embedded && <section className="space-y-1.5">
         <h3 className="flex items-center gap-1.5 font-semibold text-slate-700">
           <Terminal className="h-3.5 w-3.5" />
           <span>Async Shell Runs ({activeShells.length} active)</span>
@@ -114,7 +115,7 @@ export function RunsAndArtifactsPanel() {
             </div>
           );
         })}
-      </section>
+      </section>}
 
       <section className="space-y-1.5">
         <h3 className="font-semibold text-slate-700">

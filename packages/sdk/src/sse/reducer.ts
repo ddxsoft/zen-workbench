@@ -38,16 +38,27 @@ export function normalizeStopDirective(raw: unknown): StopDirective | null {
   if (typeof obj.category !== 'string' || !CATEGORY_SET.has(obj.category)) {
     return null;
   }
-  const reason = typeof obj.reason === 'string' ? obj.reason : '';
-  const allowedNextAction =
-    typeof obj.allowed_next_action === 'string' ? obj.allowed_next_action : '';
-  const recoveryOf = typeof obj.recovery_of === 'string' ? obj.recovery_of : null;
+  if (typeof obj.reason !== 'string' || typeof obj.allowed_next_action !== 'string' ||
+      (obj.recovery_of != null && typeof obj.recovery_of !== 'string')) return null;
   return {
     category: obj.category as StopDirectiveCategory,
-    reason,
-    allowed_next_action: allowedNextAction,
-    recovery_of: recoveryOf,
+    reason: obj.reason,
+    allowed_next_action: obj.allowed_next_action,
+    recovery_of: obj.recovery_of ?? null,
   };
+}
+
+function toolStopDirective(raw: unknown): StopDirective | null {
+  if (typeof raw !== 'string') return null;
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (value && typeof value === 'object' && 'stop_directive' in value) {
+      return normalizeStopDirective(value.stop_directive);
+    }
+  } catch {
+    // Tool output may be plain text or a truncated projection.
+  }
+  return null;
 }
 
 export function reduceWorkbenchEvent(
@@ -68,7 +79,10 @@ export function reduceWorkbenchEvent(
   let wakeupByHandle = state.wakeupByHandle;
 
   const payload = event.payload ?? {};
-  const maybeDirective = normalizeStopDirective(payload.stop_directive);
+  const maybeDirective = normalizeStopDirective(payload.stop_directive) ??
+    (event.event_type === 'ToolCallCompleted'
+      ? toolStopDirective(payload.output_projection_json) ?? toolStopDirective(payload.output_json)
+      : null);
   if (maybeDirective) {
     activeStopDirective = maybeDirective;
     const runId =
@@ -142,6 +156,8 @@ export async function connectSessionEventStream(
           options.onStatusChange?.('connected');
         },
         onEvent: (event) => {
+          // A late frame must not advance the cursor used on reconnect.
+          if (options.signal.aborted || event.session_id !== options.sessionId) return;
           attempt = 0;
           options.onStatusChange?.('connected');
           if (event.sequence_no > lastSeq) {

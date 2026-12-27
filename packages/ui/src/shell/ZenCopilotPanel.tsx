@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { FolderOpen, X } from 'lucide-react';
 import {
@@ -16,9 +16,11 @@ import { LiveMultiHandleStrip } from '../features/live-runs/LiveMultiHandleStrip
 import { RunsAndArtifactsPanel } from '../features/shell-programs/RunsAndArtifactsPanel.js';
 import { StagePillBar } from '../features/stages/StagePillBar.js';
 import type { WorkbenchHostContextChip, WorkbenchHostPlugin } from '../plugins/types.js';
-import { useWorkbenchStore } from '../store/workbenchStore.js';
+import { useWorkbenchStore, type EmbeddedSessionOptions } from '../store/workbenchStore.js';
 
-export interface ZenCopilotPanelProps {
+export interface ZenCopilotPanelProps extends EmbeddedSessionOptions {
+  embedded?: boolean;
+  className?: string;
   client: WorkbenchClient;
   initialCredentials?: WorkbenchCredentials | null;
   defaultBaseUrl?: string;
@@ -34,7 +36,14 @@ export function ZenCopilotPanel({
   externalScope,
   hostContextChips = [],
   plugins = [],
+  embedded = false,
+  className = '',
+  ...hostOptions
 }: ZenCopilotPanelProps) {
+  const options = useRef(hostOptions);
+  useLayoutEffect(() => {
+    options.current = hostOptions;
+  });
   const connected = useWorkbenchStore((s) => s.connected);
   const authNotice = useWorkbenchStore((s) => s.authNotice);
   const bannerError = useWorkbenchStore((s) => s.bannerError);
@@ -50,15 +59,40 @@ export function ZenCopilotPanel({
   const activeStopDirective = useWorkbenchStore((s) => s.streamState.activeStopDirective);
   const [drawerTab, setDrawerTab] = useState<'files' | 'runs' | null>(null);
 
-  useEffect(() => {
-    initClient(client);
-    if (initialCredentials) {
-      void connectWithCredentials(initialCredentials);
-    }
+  const scope = embedded ? externalScope : undefined;
+  useLayoutEffect(() => {
+    if (embedded) useWorkbenchStore.setState(useWorkbenchStore.getInitialState());
+    initClient(client, undefined, embedded ? () => options.current : undefined);
+    const creds = initialCredentials ?? (embedded ? client.transport.getCredentials() : null);
+    if (creds) void connectWithCredentials(creds);
     return () => {
       stopEventStream();
+      if (embedded) useWorkbenchStore.setState(useWorkbenchStore.getInitialState());
     };
-  }, [client, initialCredentials, initClient, connectWithCredentials, stopEventStream]);
+  }, [client, initialCredentials, embedded, scope, initClient, connectWithCredentials, stopEventStream]);
+
+  const canSubmit = !embedded || hostOptions.canSubmit !== false;
+  const layout = embedded
+    ? 'flex h-full min-h-0 w-full flex-col'
+    : 'mx-auto flex h-screen w-full max-w-[460px] min-w-[360px] flex-col border-x border-slate-200';
+  const panelClass = `zen-workbench-root ${layout} bg-white text-slate-900 ${className}`.trim();
+
+  if (embedded && !connected) {
+    return (
+      <div data-testid="zen-copilot-panel" className={panelClass}>
+        <div className="m-auto space-y-2 p-4 text-center text-sm">
+          {authNotice && <p role="alert">{authNotice}</p>}
+          <button
+            type="button"
+            className="rounded border border-slate-300 px-3 py-1"
+            onClick={() => void connectWithCredentials(initialCredentials ?? client.transport.getCredentials())}
+          >
+            Reconnect
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (!connected) {
     return (
@@ -74,12 +108,12 @@ export function ZenCopilotPanel({
   return (
     <div
       data-testid="zen-copilot-panel"
-      className="mx-auto flex h-screen w-full max-w-[460px] min-w-[360px] flex-col border-x border-slate-200 bg-white text-slate-900"
+      className={panelClass}
     >
       <header className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-2 text-xs">
         <span className="font-semibold">Zen Copilot</span>
         <div className="flex items-center gap-1.5">
-          {sessions.length > 0 && (
+          {!embedded && sessions.length > 0 && (
             <select
               aria-label="Active Session"
               value={activeSessionId ?? ''}
@@ -100,8 +134,8 @@ export function ZenCopilotPanel({
           )}
           <button
             type="button"
-            aria-label="Open Files & Runs Drawer"
-            onClick={() => setDrawerTab('files')}
+            aria-label={embedded ? 'Open Program Runs' : 'Open Files & Runs Drawer'}
+            onClick={() => setDrawerTab(embedded ? 'runs' : 'files')}
             className="rounded p-1 text-slate-600 hover:bg-slate-100"
           >
             <FolderOpen className="h-3.5 w-3.5" />
@@ -123,7 +157,7 @@ export function ZenCopilotPanel({
         </div>
       )}
 
-      <StagePillBar />
+      {!embedded && <StagePillBar />}
 
       {bannerError && (
         <div
@@ -144,38 +178,42 @@ export function ZenCopilotPanel({
       {(activeStopDirective || pendingApprovals.length > 0 || pendingInteraction?.interaction) && (
         <div className="space-y-2 border-b border-slate-200 bg-slate-50 px-3 py-2">
           {activeStopDirective && <StopDirectiveBanner directive={activeStopDirective} />}
-          <ApprovalQueue approvals={pendingApprovals} />
-          {activeSessionId && (
-            <InteractionCard sessionId={activeSessionId} pending={pendingInteraction} />
+          <ApprovalQueue approvals={pendingApprovals} onceOnly={embedded} canApprove={canSubmit} />
+          {activeSessionId && pendingInteraction?.interaction && (
+            <fieldset disabled={!canSubmit} className="m-0 min-w-0 border-0 p-0">
+              <InteractionCard sessionId={activeSessionId} pending={pendingInteraction} />
+            </fieldset>
           )}
         </div>
       )}
 
       <ChatTimeline plugins={plugins} />
       <LiveMultiHandleStrip onOpenInspector={() => setDrawerTab('runs')} />
-      <TurnComposer />
+      <TurnComposer key={scope} embedded={embedded} canSubmit={canSubmit} />
 
       <Dialog.Root open={drawerTab !== null} onOpenChange={(open) => !open && setDrawerTab(null)}>
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 bg-slate-900/30" />
           <Dialog.Content className="fixed right-0 top-0 flex h-full w-full max-w-md flex-col bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2 text-xs">
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setDrawerTab('files')}
-                  className={`font-medium ${drawerTab === 'files' ? 'text-slate-900 underline' : 'text-slate-500'}`}
-                >
-                  Files
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDrawerTab('runs')}
-                  className={`font-medium ${drawerTab === 'runs' ? 'text-slate-900 underline' : 'text-slate-500'}`}
-                >
-                  Runs & Artifacts
-                </button>
-              </div>
+              {embedded ? <span>Program Runs</span> : (
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDrawerTab('files')}
+                    className={`font-medium ${drawerTab === 'files' ? 'text-slate-900 underline' : 'text-slate-500'}`}
+                  >
+                    Files
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDrawerTab('runs')}
+                    className={`font-medium ${drawerTab === 'runs' ? 'text-slate-900 underline' : 'text-slate-500'}`}
+                  >
+                    Runs & Artifacts
+                  </button>
+                </div>
+              )}
               <Dialog.Close asChild>
                 <button type="button" aria-label="Close Drawer" className="rounded p-1 hover:bg-slate-100">
                   <X className="h-3.5 w-3.5" />
@@ -183,7 +221,7 @@ export function ZenCopilotPanel({
               </Dialog.Close>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto">
-              {drawerTab === 'files' && <ReadonlyFilesPanel />}
+              {!embedded && drawerTab === 'files' && <ReadonlyFilesPanel />}
               {drawerTab === 'runs' && <RunsAndArtifactsPanel />}
             </div>
           </Dialog.Content>

@@ -10,9 +10,11 @@ import { computeEffectiveApprovalScopes, isWriteOnlyOnceApproval } from './appro
 
 export interface ApprovalQueueProps {
   approvals: ApprovalCard[];
+  onceOnly?: boolean;
+  canApprove?: boolean;
 }
 
-export function ApprovalQueue({ approvals }: ApprovalQueueProps) {
+export function ApprovalQueue({ approvals, onceOnly = false, canApprove = true }: ApprovalQueueProps) {
   const client = useWorkbenchStore((s) => s.client);
   const refreshActiveSession = useWorkbenchStore((s) => s.refreshActiveSession);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -25,12 +27,12 @@ export function ApprovalQueue({ approvals }: ApprovalQueueProps) {
     decision: 'approve' | 'deny',
     scope?: ApprovalScopeValue
   ) => {
-    if (!client) return;
+    if (!client || (decision === 'approve' && !canApprove)) return;
     setBusyId(card.approval_request_id);
     setConflictNotice(null);
     const effectiveScope: ApprovalScopeValue | undefined =
       decision === 'approve'
-        ? isWriteOnlyOnceApproval(card)
+        ? onceOnly || isWriteOnlyOnceApproval(card)
           ? 'once'
           : (scope ?? 'once')
         : undefined;
@@ -63,8 +65,7 @@ export function ApprovalQueue({ approvals }: ApprovalQueueProps) {
         </div>
       )}
       {approvals.map((card) => {
-        const scopes = computeEffectiveApprovalScopes(card);
-        const onceOnly = isWriteOnlyOnceApproval(card);
+        const scopes = computeEffectiveApprovalScopes(card).filter((scope) => !onceOnly || scope === 'once');
         const isRemoteMutation = Boolean(
           card.mcp_network_scope ||
             card.mcp_risk_class === 'write_external' ||
@@ -122,7 +123,7 @@ export function ApprovalQueue({ approvals }: ApprovalQueueProps) {
                 cannot be rolled back locally.
               </p>
             )}
-            {onceOnly && (
+            {isWriteOnlyOnceApproval(card) && (
               <p className="mt-1.5 text-[11px] text-amber-900">
                 Write / opaque-shell / MCP mutation approvals are strictly locked to Once-only.
               </p>
@@ -133,7 +134,7 @@ export function ApprovalQueue({ approvals }: ApprovalQueueProps) {
                 <button
                   key={scope}
                   type="button"
-                  disabled={isBusy}
+                  disabled={!canApprove || isBusy}
                   onClick={() => void respond(card, 'approve', scope)}
                   className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
                 >
