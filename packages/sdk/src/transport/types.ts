@@ -4,6 +4,7 @@ import type { WorkbenchSseEvent } from '../types/events.js';
 export type WorkbenchTransportKind = 'browser-same-origin' | 'browser-cors' | 'tauri';
 
 export interface WorkbenchCredentials {
+  /** Must include the `/api/workbench/v1` prefix (e.g. `"/api/workbench/v1"` or `"http://127.0.0.1:43123/api/workbench/v1"`). */
   baseUrl: string;
   bearerToken: string;
 }
@@ -18,6 +19,7 @@ export interface WorkbenchRequestInit {
 export interface EventStreamOptions {
   lastEventId?: string;
   signal: AbortSignal;
+  onOpen?: () => void;
   onEvent: (event: WorkbenchSseEvent) => void;
   onError: (error: WorkbenchApiError) => void;
 }

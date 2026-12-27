@@ -164,6 +164,7 @@ export class BrowserFetchTransport implements WorkbenchTransport {
       if (!response.body) {
         throw new WorkbenchApiError(503, 'workbench.unavailable', 'Empty SSE response body', true);
       }
+      options.onOpen?.();
       await parseSseStream(response.body, options.onEvent);
     } catch (err) {
       if (options.signal.aborted) {

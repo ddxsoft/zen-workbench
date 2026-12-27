@@ -137,6 +137,10 @@ export async function connectSessionEventStream(
       {
         lastEventId: lastSeq > 0 ? String(lastSeq) : undefined,
         signal: options.signal,
+        onOpen: () => {
+          attempt = 0;
+          options.onStatusChange?.('connected');
+        },
         onEvent: (event) => {
           attempt = 0;
           options.onStatusChange?.('connected');
@@ -161,15 +165,15 @@ export async function connectSessionEventStream(
     attempt += 1;
     const delayMs = hadError ? Math.min(10_000, 500 * 2 ** Math.min(attempt - 1, 5)) : 1000;
     await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, delayMs);
-      options.signal.addEventListener(
-        'abort',
-        () => {
-          clearTimeout(timer);
-          resolve();
-        },
-        { once: true }
-      );
+      const onAbort = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        options.signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, delayMs);
+      options.signal.addEventListener('abort', onAbort, { once: true });
     });
   }
 

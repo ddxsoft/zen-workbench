@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   STOP_DIRECTIVE_CATEGORIES,
+  connectSessionEventStream,
   createInitialSessionStreamState,
   parseSseStream,
   reduceWorkbenchEvent,
 } from '../src/sse/index.js';
+import { WorkbenchApiError, type WorkbenchTransport } from '../src/transport/types.js';
 import type { StopDirectiveCategory, WorkbenchSseEvent } from '../src/types/events.js';
 
 describe('parseSseStream', () => {
@@ -117,5 +119,52 @@ describe('reduceWorkbenchEvent', () => {
       },
     });
     expect(state.wakeupByHandle['sh-9']).toBe('notified');
+  });
+
+  it('connectSessionEventStream forwards Last-Event-ID on reconnect and stops on 401', async () => {
+    const seenLastIds: Array<string | undefined> = [];
+    const statuses: string[] = [];
+    let attempt = 0;
+
+    const transport: WorkbenchTransport = {
+      kind: 'browser-same-origin',
+      supportsCrossPortInstances: false,
+      getCredentials: () => ({ baseUrl: '/api/workbench/v1', bearerToken: 'a'.repeat(64) }),
+      setCredentials: () => {},
+      fetchJson: async () => {
+        throw new Error('unused');
+      },
+      async openEventStream(_path, opts) {
+        seenLastIds.push(opts.lastEventId);
+        attempt += 1;
+        if (attempt === 1) {
+          opts.onOpen?.();
+          opts.onEvent({
+            schema_version: 'zen.workbench.events/v1',
+            session_id: 's1',
+            sequence_no: 4,
+            event_type: 'TurnDelta',
+            payload: { text: 'hi' },
+            recorded_at: '2026-12-27T00:00:00Z',
+          });
+          opts.onError(new WorkbenchApiError(503, 'workbench.unavailable', 'transient', true));
+          return;
+        }
+        opts.onError(new WorkbenchApiError(401, 'workbench.unauthenticated', 'expired', false));
+      },
+    };
+
+    const controller = new AbortController();
+    await connectSessionEventStream({
+      transport,
+      sessionId: 's1',
+      signal: controller.signal,
+      onEvent: () => {},
+      onStatusChange: (s) => statuses.push(s),
+    });
+
+    expect(seenLastIds).toEqual([undefined, '4']);
+    expect(statuses).toContain('connected');
+    expect(statuses[statuses.length - 1]).toBe('closed');
   });
 });
