@@ -124,7 +124,7 @@ export function ReadonlyFilesPanel() {
                 onClick={() => void openFile(m.path, 0)}
                 className="block w-full truncate rounded px-1.5 py-0.5 text-left font-mono text-[11px] hover:bg-amber-100/70"
               >
-                {m.path}:{m.line_number} — {m.line}
+                {m.path}:{m.line_number} — {m.line_preview ?? m.line ?? ''}
               </button>
             ))}
           </div>
@@ -141,25 +141,26 @@ export function ReadonlyFilesPanel() {
             .. (workspace root)
           </button>
         )}
-        {entries.map((entry) => (
-          <button
-            key={entry.path}
-            type="button"
-            onClick={() =>
-              entry.kind === 'directory'
-                ? setCurrentPath(entry.path)
-                : void openFile(entry.path, 0)
-            }
-            className="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left hover:bg-slate-100"
-          >
-            {entry.kind === 'directory' ? (
-              <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-            ) : (
-              <FileText className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-            )}
-            <span className="truncate font-mono text-[11px]">{entry.path}</span>
-          </button>
-        ))}
+        {entries.map((entry) => {
+          const isDir = entry.kind === 'dir' || entry.kind === 'directory';
+          return (
+            <button
+              key={entry.path}
+              type="button"
+              onClick={() =>
+                isDir ? setCurrentPath(entry.path) : void openFile(entry.path, 0)
+              }
+              className="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left hover:bg-slate-100"
+            >
+              {isDir ? (
+                <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+              ) : (
+                <FileText className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+              )}
+              <span className="truncate font-mono text-[11px]">{entry.path}</span>
+            </button>
+          );
+        })}
       </div>
 
       {selectedFile && (

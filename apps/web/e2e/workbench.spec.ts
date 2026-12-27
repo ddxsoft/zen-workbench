@@ -59,6 +59,12 @@ test.describe('Zen Workbench E2E', () => {
     await expect(approvalCard.getByRole('button', { name: 'Approve (once)' })).toBeVisible();
     await expect(approvalCard.getByRole('button', { name: /session/i })).toHaveCount(0);
 
+    const planCard = page.getByTestId('plan-review-card');
+    await expect(planCard).toBeVisible();
+    await expect(planCard).toContainText('Inspect workspace');
+    await planCard.getByRole('button', { name: 'Approve Plan' }).click();
+    await expect(planCard).toBeHidden();
+
     await page.getByTestId('stage-pill-bar').getByRole('button', { name: 'plan' }).click();
 
     const strip = page.getByTestId('live-multi-handle-strip');
@@ -73,6 +79,9 @@ test.describe('Zen Workbench E2E', () => {
 
     const filesPanel = page.getByTestId('readonly-files-panel');
     await expect(filesPanel).toBeVisible();
+    await filesPanel.getByRole('button', { name: 'sub', exact: true }).click();
+    await expect(filesPanel.getByRole('button', { name: 'sub/nested.txt' })).toBeVisible();
+    await filesPanel.getByRole('button', { name: '.. (workspace root)' }).click();
     await filesPanel.getByRole('button', { name: 'README.md' }).click();
     await expect(filesPanel).toContainText('# Zen Workbench Readme Line');
 
@@ -106,6 +115,9 @@ test.describe('Zen Workbench E2E', () => {
     await page.getByRole('button', { name: 'Memory & Ops' }).click();
     const opsPanel = page.getByTestId('ops-metrics-panel');
     await expect(opsPanel.getByTestId('ops-metrics-dashboard')).toContainText('420ms / 1200ms');
+    await expect(opsPanel.getByTestId('ops-metrics-dashboard')).toContainText('runs:4');
+    await expect(opsPanel.getByTestId('ops-metrics-dashboard')).toContainText('approval_required: 2');
+    await expect(opsPanel.getByTestId('ops-metrics-dashboard')).toContainText('skill.demo@1.0.0');
     await expect(opsPanel).toContainText('sha256:demo');
     await expect(opsPanel).toContainText('canonical');
     await opsPanel.getByPlaceholder('Recall memories...').fill('deterministic');

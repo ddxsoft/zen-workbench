@@ -5,12 +5,14 @@ import { useWorkbenchStore } from '../../store/workbenchStore.js';
 export function TurnComposer() {
   const client = useWorkbenchStore((s) => s.client);
   const activeSessionId = useWorkbenchStore((s) => s.activeSessionId);
+  const skillCatalog = useWorkbenchStore((s) => s.skillCatalog);
   const createSession = useWorkbenchStore((s) => s.createSession);
   const refreshActiveSession = useWorkbenchStore((s) => s.refreshActiveSession);
   const reportError = useWorkbenchStore((s) => s.reportError);
 
   const [prompt, setPrompt] = useState('');
-  const [subagentPreset, setSubagentPreset] = useState('');
+  const [subagentPreset, setSubagentPreset] = useState<'' | 'readonly' | 'web_research'>('');
+  const [selectedSkill, setSelectedSkill] = useState('');
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -32,7 +34,9 @@ export function TurnComposer() {
       if (!sid) return;
       const res = await client.submitTurn(sid, {
         prompt: text,
-        subagent_preset: subagentPreset.trim() || undefined,
+        skill_names: selectedSkill ? [selectedSkill] : undefined,
+        interaction_capabilities: ['question', 'plan_review'],
+        subagent_preset: subagentPreset || undefined,
       });
       setActiveTurnId(res.turn_id);
       setPrompt('');
@@ -71,14 +75,36 @@ export function TurnComposer() {
       onSubmit={handleSubmit}
       className="border-t border-slate-200 bg-white px-3 py-2.5"
     >
-      <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
-        <input
-          type="text"
-          value={subagentPreset}
-          onChange={(e) => setSubagentPreset(e.target.value)}
-          placeholder="Optional subagent preset"
-          className="w-48 rounded border border-slate-200 px-2 py-0.5 text-[11px] focus:border-slate-500 focus:outline-none"
-        />
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <select
+            aria-label="Subagent Preset"
+            value={subagentPreset}
+            onChange={(e) =>
+              setSubagentPreset(e.target.value as '' | 'readonly' | 'web_research')
+            }
+            className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] focus:border-slate-500 focus:outline-none"
+          >
+            <option value="">Subagent: none</option>
+            <option value="readonly">Subagent: readonly</option>
+            <option value="web_research">Subagent: web_research</option>
+          </select>
+          {skillCatalog.length > 0 && (
+            <select
+              aria-label="Turn Skill"
+              value={selectedSkill}
+              onChange={(e) => setSelectedSkill(e.target.value)}
+              className="max-w-40 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] focus:border-slate-500 focus:outline-none"
+            >
+              <option value="">Skill: auto</option>
+              {skillCatalog.map((s) => (
+                <option key={s.skill_name} value={s.skill_name}>
+                  {s.display_name || s.skill_name}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
         <div className="flex items-center gap-1.5">
           {activeTurnId && (
             <button

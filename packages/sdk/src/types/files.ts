@@ -2,7 +2,7 @@ import type { WORKBENCH_SCHEMA_VERSION } from './common.js';
 
 export interface WorkspaceFileEntry {
   path: string;
-  kind: 'file' | 'directory' | string;
+  kind: 'file' | 'dir' | 'directory' | string;
   size_bytes?: number | null;
   modified_at?: string | null;
 }
@@ -31,7 +31,8 @@ export interface FileContentResponse {
 export interface FileSearchMatch {
   path: string;
   line_number: number;
-  line: string;
+  line_preview: string;
+  line?: string;
 }
 
 export interface FileSearchResponse {

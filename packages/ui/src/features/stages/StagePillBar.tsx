@@ -9,6 +9,7 @@ export function StagePillBar() {
   const skillCatalog = useWorkbenchStore((s) => s.skillCatalog);
   const sessionSkills = useWorkbenchStore((s) => s.sessionSkills);
   const refreshActiveSession = useWorkbenchStore((s) => s.refreshActiveSession);
+  const reportError = useWorkbenchStore((s) => s.reportError);
   const [busyStage, setBusyStage] = useState<string | null>(null);
 
   if (!activeSessionId || !sessionSkills) return null;
@@ -37,6 +38,8 @@ export function StagePillBar() {
     } catch (err) {
       if (err instanceof WorkbenchApiError && err.status === 409) {
         await refreshActiveSession();
+      } else {
+        reportError(err, 'Failed to switch stage');
       }
     } finally {
       setBusyStage(null);

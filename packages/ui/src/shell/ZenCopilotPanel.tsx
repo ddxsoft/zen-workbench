@@ -1,4 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
+import { FolderOpen, X } from 'lucide-react';
 import {
   WorkbenchClient,
   type WorkbenchCredentials,
@@ -9,7 +11,9 @@ import { StopDirectiveBanner } from '../features/approvals/StopDirectiveBanner.j
 import { ConnectUnlockView } from '../features/auth/ConnectUnlockView.js';
 import { ChatTimeline } from '../features/chat/ChatTimeline.js';
 import { TurnComposer } from '../features/chat/TurnComposer.js';
+import { ReadonlyFilesPanel } from '../features/files/ReadonlyFilesPanel.js';
 import { LiveMultiHandleStrip } from '../features/live-runs/LiveMultiHandleStrip.js';
+import { RunsAndArtifactsPanel } from '../features/shell-programs/RunsAndArtifactsPanel.js';
 import { StagePillBar } from '../features/stages/StagePillBar.js';
 import type { WorkbenchHostContextChip, WorkbenchHostPlugin } from '../plugins/types.js';
 import { useWorkbenchStore } from '../store/workbenchStore.js';
@@ -44,6 +48,7 @@ export function ZenCopilotPanel({
   const pendingApprovals = useWorkbenchStore((s) => s.pendingApprovals);
   const pendingInteraction = useWorkbenchStore((s) => s.pendingInteraction);
   const activeStopDirective = useWorkbenchStore((s) => s.streamState.activeStopDirective);
+  const [drawerTab, setDrawerTab] = useState<'files' | 'runs' | null>(null);
 
   useEffect(() => {
     initClient(client);
@@ -93,6 +98,14 @@ export function ZenCopilotPanel({
               scope:{externalScope}
             </span>
           )}
+          <button
+            type="button"
+            aria-label="Open Files & Runs Drawer"
+            onClick={() => setDrawerTab('files')}
+            className="rounded p-1 text-slate-600 hover:bg-slate-100"
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+          </button>
         </div>
       </header>
 
@@ -139,8 +152,43 @@ export function ZenCopilotPanel({
       )}
 
       <ChatTimeline plugins={plugins} />
-      <LiveMultiHandleStrip />
+      <LiveMultiHandleStrip onOpenInspector={() => setDrawerTab('runs')} />
       <TurnComposer />
+
+      <Dialog.Root open={drawerTab !== null} onOpenChange={(open) => !open && setDrawerTab(null)}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 bg-slate-900/30" />
+          <Dialog.Content className="fixed right-0 top-0 flex h-full w-full max-w-md flex-col bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2 text-xs">
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDrawerTab('files')}
+                  className={`font-medium ${drawerTab === 'files' ? 'text-slate-900 underline' : 'text-slate-500'}`}
+                >
+                  Files
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDrawerTab('runs')}
+                  className={`font-medium ${drawerTab === 'runs' ? 'text-slate-900 underline' : 'text-slate-500'}`}
+                >
+                  Runs & Artifacts
+                </button>
+              </div>
+              <Dialog.Close asChild>
+                <button type="button" aria-label="Close Drawer" className="rounded p-1 hover:bg-slate-100">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </Dialog.Close>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              {drawerTab === 'files' && <ReadonlyFilesPanel />}
+              {drawerTab === 'runs' && <RunsAndArtifactsPanel />}
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
     </div>
   );
 }

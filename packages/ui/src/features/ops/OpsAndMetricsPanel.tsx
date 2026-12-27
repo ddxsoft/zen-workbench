@@ -64,10 +64,28 @@ export function OpsAndMetricsPanel({ defaultExternalScope }: OpsAndMetricsPanelP
     metrics?.llm_usage && typeof metrics.llm_usage === 'object'
       ? (metrics.llm_usage as Record<string, unknown>)
       : null;
+  const managedPrograms =
+    metrics?.managed_programs && typeof metrics.managed_programs === 'object'
+      ? (metrics.managed_programs as Record<string, unknown>)
+      : null;
 
   const approvalWaitP50 = humanInteraction?.approval_wait_ms_p50 ?? 0;
   const approvalWaitMax = humanInteraction?.approval_wait_ms_max ?? 0;
   const autonomyMs = autonomy?.max_continuous_autonomous_ms ?? 0;
+
+  const pauseReasonsObj =
+    autonomy?.pause_reasons && typeof autonomy.pause_reasons === 'object' && !Array.isArray(autonomy.pause_reasons)
+      ? Object.entries(autonomy.pause_reasons as Record<string, unknown>)
+      : [];
+  const bySkillVersion = Array.isArray(metrics?.by_skill_version)
+    ? (metrics.by_skill_version as Array<{
+        skill_name?: string;
+        skill_version?: string;
+        model?: string;
+        task_count?: number;
+        total_tokens?: number;
+      }>)
+    : [];
 
   const tokensByModel = Array.isArray(llmUsage?.by_provider_model)
     ? (llmUsage.by_provider_model as Array<{
@@ -125,6 +143,48 @@ export function OpsAndMetricsPanel({ defaultExternalScope }: OpsAndMetricsPanelP
                     </div>
                   );
                 })}
+              </div>
+            )}
+
+            {managedPrograms && (
+              <div className="rounded border border-slate-200 bg-white p-2 text-[10px]">
+                <div className="font-medium text-slate-600">Managed Programs</div>
+                <div className="mt-0.5 flex flex-wrap gap-2 font-mono text-slate-800">
+                  <span>runs:{String(managedPrograms.runs_total ?? 0)}</span>
+                  <span>recovered:{String(managedPrograms.recovered ?? 0)}</span>
+                  <span>unknown:{String(managedPrograms.outcome_unknown ?? 0)}</span>
+                </div>
+              </div>
+            )}
+
+            {pauseReasonsObj.length > 0 && (
+              <div className="rounded border border-slate-200 bg-white p-2 text-[10px]">
+                <div className="font-medium text-slate-600">Pause Reasons</div>
+                <div className="mt-0.5 flex flex-wrap gap-1.5 font-mono text-slate-800">
+                  {pauseReasonsObj.map(([reason, count]) => (
+                    <span key={reason} className="rounded bg-slate-100 px-1.5 py-0.5">
+                      {reason}: {String(count)}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {bySkillVersion.length > 0 && (
+              <div className="rounded border border-slate-200 bg-white p-2 text-[10px] space-y-1">
+                <div className="font-medium text-slate-600">Skill Version Attribution</div>
+                {bySkillVersion.map((row, idx) => (
+                  <div
+                    key={`${row.skill_name ?? 'skill'}-${idx}`}
+                    className="flex items-center justify-between font-mono text-slate-800"
+                  >
+                    <span className="truncate">
+                      {row.skill_name ?? 'unknown'}
+                      {row.skill_version ? `@${row.skill_version}` : ''}
+                    </span>
+                    <span>{Number(row.total_tokens ?? 0).toLocaleString()} tok</span>
+                  </div>
+                ))}
               </div>
             )}
           </div>

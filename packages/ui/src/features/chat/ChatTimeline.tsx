@@ -38,10 +38,15 @@ export function ChatTimeline({ plugins = [] }: ChatTimelineProps) {
       {transcript.map((item, idx) => {
         const role = item.role ?? 'assistant';
         const isUser = role === 'user';
-        const content = typeof item.content === 'string' ? item.content : JSON.stringify(item);
+        const content =
+          typeof item.text === 'string'
+            ? item.text
+            : typeof item.content === 'string'
+              ? item.content
+              : JSON.stringify(item);
         return (
           <div
-            key={`${item.turn_id ?? 'msg'}-${idx}`}
+            key={`${item.sequence_no ?? item.turn_id ?? 'msg'}-${idx}`}
             className={`flex gap-2.5 ${isUser ? 'justify-end' : 'justify-start'}`}
           >
             {!isUser && (

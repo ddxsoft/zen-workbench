@@ -29,8 +29,12 @@ export interface SessionListResponse {
 }
 
 export interface TranscriptItem {
+  sequence_no?: number;
   role?: string;
+  text?: string;
   content?: string;
+  source_event_type?: string;
+  recorded_at?: string;
   turn_id?: string | null;
   created_at?: string;
   [key: string]: unknown;

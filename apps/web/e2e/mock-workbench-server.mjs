@@ -30,13 +30,27 @@ const transcripts = new Map([
     'sess-demo-1',
     [
       {
+        sequence_no: 1,
         role: 'assistant',
-        content: 'Safe reply <script>window.__xss=1</script> [link](javascript:alert(1))',
-        turn_id: 'turn-0',
+        text: 'Safe reply <script>window.__xss=1</script> [link](javascript:alert(1))',
+        source_event_type: 'TurnCompleted',
+        recorded_at: '2026-12-27T00:00:00Z',
       },
     ],
   ],
 ]);
+
+let pendingInteraction = {
+  interaction_id: 'int-plan-1',
+  kind: 'plan_review',
+  revision: 1,
+  payload: {
+    plan_id: 'plan-1',
+    plan_revision: 1,
+    digest: 'sha256:plan-digest',
+    markdown: '### Execution Plan\n1. Inspect workspace\n2. Verify tests',
+  },
+};
 
 let pendingApprovals = [
   {
@@ -205,8 +219,8 @@ const server = createServer(async (req, res) => {
     if (turnsMatch && req.method === 'POST') {
       const body = await readBody(req);
       const list = transcripts.get(turnsMatch[1]) ?? [];
-      list.push({ role: 'user', content: body.prompt, turn_id: 'turn-live-1' });
-      list.push({ role: 'assistant', content: `Echo: ${body.prompt}`, turn_id: 'turn-live-1' });
+      list.push({ sequence_no: list.length + 1, role: 'user', text: body.prompt });
+      list.push({ sequence_no: list.length + 1, role: 'assistant', text: `Echo: ${body.prompt}` });
       transcripts.set(turnsMatch[1], list);
       return sendJson(res, 202, {
         schema_version: 'zen.workbench/v1',
@@ -265,7 +279,11 @@ const server = createServer(async (req, res) => {
       });
     }
     if (/^\/sessions\/[^/]+\/interaction$/.test(sub) && req.method === 'GET') {
-      return sendJson(res, 200, { schema_version: 'zen.workbench/v1', interaction: null });
+      return sendJson(res, 200, { schema_version: 'zen.workbench/v1', interaction: pendingInteraction });
+    }
+    if (/^\/sessions\/[^/]+\/interaction\/[^/]+\/resolve$/.test(sub) && req.method === 'POST') {
+      pendingInteraction = null;
+      return sendJson(res, 200, { schema_version: 'zen.workbench/v1', resolved: true });
     }
     if (/^\/sessions\/([^/]+)\/shell-runs$/.test(sub) && req.method === 'GET') {
       return sendJson(res, 200, {
@@ -361,15 +379,21 @@ const server = createServer(async (req, res) => {
       });
     }
     if (/^\/sessions\/[^/]+\/files$/.test(sub) && req.method === 'GET') {
+      const dir = url.searchParams.get('path') ?? '.';
+      const entries =
+        dir === 'sub'
+          ? [{ path: 'sub/nested.txt', kind: 'file', size_bytes: 24 }]
+          : [
+              { path: 'sub', kind: 'dir', size_bytes: null },
+              { path: 'README.md', kind: 'file', size_bytes: 120 },
+              { path: 'image.bin', kind: 'file', size_bytes: 64 },
+            ];
       return sendJson(res, 200, {
         schema_version: 'zen.workbench/v1',
         session_id: 'sess-demo-1',
-        root_path: '.',
+        root_path: dir,
         truncated: false,
-        entries: [
-          { path: 'README.md', kind: 'file', size_bytes: 120 },
-          { path: 'image.bin', kind: 'file', size_bytes: 64 },
-        ],
+        entries,
       });
     }
     if (/^\/sessions\/[^/]+\/files\/content$/.test(sub) && req.method === 'GET') {
@@ -406,7 +430,7 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 200, {
         schema_version: 'zen.workbench/v1',
         session_id: 'sess-demo-1',
-        matches: [{ path: 'README.md', line_number: 1, line: `Matched: ${q}` }],
+        matches: [{ path: 'README.md', line_number: 1, line_preview: `Matched: ${q}` }],
         truncated: false,
       });
     }
@@ -446,7 +470,16 @@ const server = createServer(async (req, res) => {
         },
         autonomy: {
           max_continuous_autonomous_ms: 18500,
+          pause_reasons: { approval_required: 2 },
         },
+        managed_programs: {
+          runs_total: 4,
+          recovered: 1,
+          outcome_unknown: 0,
+        },
+        by_skill_version: [
+          { skill_name: 'skill.demo', skill_version: '1.0.0', model: 'gpt-4.1', task_count: 2, total_tokens: 4200 },
+        ],
         llm_usage: {
           by_provider_model: [{ provider: 'openai', model: 'gpt-4.1', calls: 3, total_tokens: 12500 }],
         },
