@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "echo \"web unit tests covered by sdk/ui\""
+    "test": "echo \"web unit tests covered by sdk/ui\"",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@zen-agent/workbench-sdk": "workspace:*",

@@ -1,0 +1,121 @@
+import { expect, test } from '@playwright/test';
+
+const TOKEN = '0123456789abcdef'.repeat(4);
+
+test.describe('Zen Workbench E2E', () => {
+  test.beforeEach(async ({ request }) => {
+    await request.post('/__test/reset-token');
+  });
+
+  test('1. extracts #zen_bootstrap, strips URL immediately, writes zero localStorage, and handles 401 reconnect', async ({
+    page,
+    request,
+  }) => {
+    await page.goto(`/#zen_bootstrap=${TOKEN}`);
+    await expect(page.getByText('Zen Workbench')).toBeVisible();
+    expect(page.url()).not.toContain('zen_bootstrap');
+
+    const storageKeys = await page.evaluate(() => ({
+      local: Object.keys(window.localStorage).length,
+      session: Object.keys(window.sessionStorage).length,
+    }));
+    expect(storageKeys).toEqual({ local: 0, session: 0 });
+
+    // Simulate server token rotation -> 401 returns to unlock screen
+    const rotated = await (await request.post('/__test/rotate-token')).json();
+    await page.getByRole('button', { name: 'New' }).click();
+    await expect(page.getByText('Unlock Workbench')).toBeVisible();
+
+    await page.getByLabel('Bootstrap Token (64-hex from workbench.json)').fill(rotated.token);
+    await page.getByRole('button', { name: 'Unlock Workbench' }).click();
+    await expect(page.getByText('Zen Workbench')).toBeVisible();
+  });
+
+  test('2. creates session, renders chat transcript with XSS neutralized, and submits turn', async ({
+    page,
+  }) => {
+    await page.goto(`/#zen_bootstrap=${TOKEN}`);
+    await expect(page.getByTestId('chat-timeline')).toBeVisible();
+
+    // Verify XSS script tag did not execute and was neutralized
+    const xssFlag = await page.evaluate(() => (window as unknown as { __xss?: number }).__xss);
+    expect(xssFlag).toBeUndefined();
+
+    await page.getByPlaceholder('Send a message to zen-personal...').fill('Hello from E2E');
+    await page.getByRole('button', { name: 'Send' }).click();
+    await expect(page.getByText('Echo: Hello from E2E')).toBeVisible();
+  });
+
+  test('3. enforces Once-only approval lock, StopDirectiveBanner, StagePillBar switch, and shell cancel', async ({
+    page,
+  }) => {
+    await page.goto(`/#zen_bootstrap=${TOKEN}`);
+
+    await expect(page.getByTestId('stop-directive-banner')).toBeVisible();
+    await expect(page.getByTestId('stop-directive-banner')).toContainText('blocker_stop');
+
+    const approvalCard = page.getByTestId('approval-card-apr-write-1');
+    await expect(approvalCard).toBeVisible();
+    await expect(approvalCard.getByRole('button', { name: 'Approve (once)' })).toBeVisible();
+    await expect(approvalCard.getByRole('button', { name: /session/i })).toHaveCount(0);
+
+    await page.getByTestId('stage-pill-bar').getByRole('button', { name: 'plan' }).click();
+
+    const strip = page.getByTestId('live-multi-handle-strip');
+    await expect(strip).toBeVisible();
+    await strip.getByRole('button', { name: /Live Handles/i }).click();
+    await strip.getByRole('button', { name: 'Cancel Shell' }).click();
+    await expect(strip).toBeHidden();
+  });
+
+  test('4. browses readonly files tree, binary badge, and literal search', async ({ page }) => {
+    await page.goto(`/#zen_bootstrap=${TOKEN}`);
+
+    const filesPanel = page.getByTestId('readonly-files-panel');
+    await expect(filesPanel).toBeVisible();
+    await filesPanel.getByRole('button', { name: 'README.md' }).click();
+    await expect(filesPanel).toContainText('# Zen Workbench Readme Line');
+
+    await filesPanel.getByRole('button', { name: 'image.bin' }).click();
+    await expect(filesPanel).toContainText('Binary file (64 bytes)');
+
+    await filesPanel.getByPlaceholder('Literal search...').fill('Readme');
+    await filesPanel.getByRole('button', { name: 'Find' }).click();
+    await expect(filesPanel).toContainText('Matched: Readme');
+  });
+
+  test('5. runs Skills 2-step attach, MCP grants view, Memory recall/delete, and Ops metrics dashboard', async ({
+    page,
+  }) => {
+    await page.goto(`/#zen_bootstrap=${TOKEN}`);
+
+    // Skills 2-step
+    await page.getByRole('button', { name: 'Skills' }).click();
+    const skillsPanel = page.getByTestId('skills-panel');
+    await skillsPanel.getByRole('button', { name: 'Prepare Attach' }).click();
+    await skillsPanel.getByRole('button', { name: 'Confirm' }).click();
+    await expect(skillsPanel).toContainText('Attached Skills (1)');
+
+    // MCP grants
+    await page.getByRole('button', { name: 'MCP' }).click();
+    const mcpPanel = page.getByTestId('mcp-panel');
+    await mcpPanel.getByRole('button', { name: 'Inspect Grants' }).click();
+    await expect(mcpPanel).toContainText('srv-local.write_doc');
+
+    // Memory & Ops/Metrics
+    await page.getByRole('button', { name: 'Memory & Ops' }).click();
+    const opsPanel = page.getByTestId('ops-metrics-panel');
+    await expect(opsPanel.getByTestId('ops-metrics-dashboard')).toContainText('420ms / 1200ms');
+    await expect(opsPanel).toContainText('canonical');
+    await opsPanel.getByLabel('Delete memory Alpha Rule').click();
+    await expect(opsPanel).not.toContainText('Alpha Rule');
+  });
+
+  test('6. renders compact /embed ZenCopilotPanel route', async ({ page }) => {
+    await page.goto(`/embed?external_scope=proj-alpha#zen_bootstrap=${TOKEN}`);
+    const copilot = page.getByTestId('zen-copilot-panel');
+    await expect(copilot).toBeVisible();
+    await expect(copilot).toContainText('Zen Copilot');
+    await expect(copilot).toContainText('scope:proj-alpha');
+  });
+});
