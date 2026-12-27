@@ -22,18 +22,19 @@ export function OpsAndMetricsPanel({ defaultExternalScope }: OpsAndMetricsPanelP
 
   const refreshOps = async () => {
     if (!client) return;
-    try {
-      const [rem, ep, met] = await Promise.all([
-        client.listRememberedApprovals().catch(() => null),
-        client.getOpsExecpolicy().catch(() => null),
-        client.getOpsMetrics().catch(() => null),
-      ]);
-      if (rem) setRemembered(rem.items);
-      if (ep) setExecpolicy(ep);
-      if (met) setMetrics(met);
-    } catch (err) {
-      reportError(err, 'Failed to load ops metrics');
-    }
+    const [rem, ep, met] = await Promise.allSettled([
+      client.listRememberedApprovals(),
+      client.getOpsExecpolicy(),
+      client.getOpsMetrics(),
+    ]);
+    if (rem.status === 'fulfilled') setRemembered(rem.value.items);
+    else reportError(rem.reason, 'Failed to load remembered approvals');
+
+    if (ep.status === 'fulfilled') setExecpolicy(ep.value);
+    else reportError(ep.reason, 'Failed to load execpolicy');
+
+    if (met.status === 'fulfilled') setMetrics(met.value);
+    else reportError(met.reason, 'Failed to load ops metrics');
   };
 
   useEffect(() => {
@@ -51,8 +52,29 @@ export function OpsAndMetricsPanel({ defaultExternalScope }: OpsAndMetricsPanelP
     }
   };
 
-  const tokensByModel = Array.isArray(metrics?.tokens_by_model)
-    ? (metrics.tokens_by_model as Array<{ model?: string; total_tokens?: number }>)
+  const humanInteraction =
+    metrics?.human_interaction && typeof metrics.human_interaction === 'object'
+      ? (metrics.human_interaction as Record<string, unknown>)
+      : null;
+  const autonomy =
+    metrics?.autonomy && typeof metrics.autonomy === 'object'
+      ? (metrics.autonomy as Record<string, unknown>)
+      : null;
+  const llmUsage =
+    metrics?.llm_usage && typeof metrics.llm_usage === 'object'
+      ? (metrics.llm_usage as Record<string, unknown>)
+      : null;
+
+  const approvalWaitP50 = humanInteraction?.approval_wait_ms_p50 ?? 0;
+  const approvalWaitMax = humanInteraction?.approval_wait_ms_max ?? 0;
+  const autonomyMs = autonomy?.max_continuous_autonomous_ms ?? 0;
+
+  const tokensByModel = Array.isArray(llmUsage?.by_provider_model)
+    ? (llmUsage.by_provider_model as Array<{
+        provider?: string;
+        model?: string;
+        total_tokens?: number;
+      }>)
     : [];
   const maxTokens = Math.max(
     1,
@@ -74,14 +96,13 @@ export function OpsAndMetricsPanel({ defaultExternalScope }: OpsAndMetricsPanelP
               <div className="rounded bg-white p-2 border border-slate-200">
                 <div className="text-[10px] text-slate-500">Approval Wait p50 / max</div>
                 <div className="font-mono font-semibold text-slate-900">
-                  {String(metrics.approval_wait_p50_ms ?? 0)}ms /{' '}
-                  {String(metrics.approval_wait_max_ms ?? 0)}ms
+                  {String(approvalWaitP50)}ms / {String(approvalWaitMax)}ms
                 </div>
               </div>
               <div className="rounded bg-white p-2 border border-slate-200">
                 <div className="text-[10px] text-slate-500">Autonomy Duration</div>
                 <div className="font-mono font-semibold text-slate-900">
-                  {String(metrics.continuous_autonomy_ms ?? 0)}ms
+                  {String(autonomyMs)}ms
                 </div>
               </div>
             </div>
@@ -145,7 +166,7 @@ export function OpsAndMetricsPanel({ defaultExternalScope }: OpsAndMetricsPanelP
         <section className="space-y-1 border-t border-slate-200 pt-3">
           <h3 className="font-semibold text-slate-700">Read-Only Shell ExecPolicy</h3>
           <p className="font-mono text-[10px] text-slate-500">
-            digest: {String(execpolicy.digest ?? 'n/a')}
+            digest: {String(execpolicy.execpolicy_digest ?? 'n/a')}
           </p>
         </section>
       )}

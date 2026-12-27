@@ -106,7 +106,11 @@ test.describe('Zen Workbench E2E', () => {
     await page.getByRole('button', { name: 'Memory & Ops' }).click();
     const opsPanel = page.getByTestId('ops-metrics-panel');
     await expect(opsPanel.getByTestId('ops-metrics-dashboard')).toContainText('420ms / 1200ms');
+    await expect(opsPanel).toContainText('sha256:demo');
     await expect(opsPanel).toContainText('canonical');
+    await opsPanel.getByPlaceholder('Recall memories...').fill('deterministic');
+    await opsPanel.getByRole('button', { name: 'Recall' }).click();
+    await expect(opsPanel).toContainText('Recalled canonical workspace guidance');
     await opsPanel.getByLabel('Delete memory Alpha Rule').click();
     await expect(opsPanel).not.toContainText('Alpha Rule');
   });

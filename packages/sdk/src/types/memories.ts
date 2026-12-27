@@ -45,8 +45,21 @@ export interface RecallMemoriesRequest {
   char_budget?: number | null;
 }
 
+export interface RecallMemoryCitation {
+  memory_id?: string;
+  title?: string;
+  scope?: string;
+  authority_level?: string | null;
+  external_scope?: string | null;
+  score?: number;
+  [key: string]: unknown;
+}
+
 export interface RecallMemoriesResponse {
   schema_version: typeof WORKBENCH_SCHEMA_VERSION;
-  items: Array<MemoryItem & { score?: number }>;
+  state: string;
+  reason?: string | null;
+  summary?: string | null;
+  citations: RecallMemoryCitation[];
   [key: string]: unknown;
 }

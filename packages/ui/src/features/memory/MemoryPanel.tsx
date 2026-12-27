@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Brain, Plus, Search, Trash2 } from 'lucide-react';
-import type { MemoryItem } from '@zen-agent/workbench-sdk';
+import type { MemoryItem, RecallMemoriesResponse } from '@zen-agent/workbench-sdk';
 import { UntrustedBlock } from '../../security/UntrustedBlock.js';
 import { useWorkbenchStore } from '../../store/workbenchStore.js';
 
@@ -18,7 +18,7 @@ export function MemoryPanel({ defaultExternalScope = '' }: MemoryPanelProps) {
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [recallQuery, setRecallQuery] = useState('');
-  const [recalled, setRecalled] = useState<Array<MemoryItem & { score?: number }> | null>(null);
+  const [recalled, setRecalled] = useState<RecallMemoriesResponse | null>(null);
 
   const loadMemories = async () => {
     if (!client) return;
@@ -43,7 +43,7 @@ export function MemoryPanel({ defaultExternalScope = '' }: MemoryPanelProps) {
     if (!client || !title.trim() || !content.trim()) return;
     try {
       await client.rememberMemory({
-        scope: 'workspace',
+        scope: 'WORKSPACE',
         session_id: activeSessionId ?? undefined,
         title: title.trim(),
         content: content.trim(),
@@ -66,7 +66,7 @@ export function MemoryPanel({ defaultExternalScope = '' }: MemoryPanelProps) {
         external_scope: externalScope.trim() || undefined,
         limit: 10,
       });
-      setRecalled(res.items);
+      setRecalled(res);
     } catch (err) {
       reportError(err, 'Failed to recall memories');
     }
@@ -77,13 +77,15 @@ export function MemoryPanel({ defaultExternalScope = '' }: MemoryPanelProps) {
     try {
       await client.deleteMemory(memoryId);
       await loadMemories();
-      setRecalled((prev) => (prev ? prev.filter((m) => m.memory_id !== memoryId) : null));
+      setRecalled((prev) =>
+        prev
+          ? { ...prev, citations: prev.citations.filter((c) => c.memory_id !== memoryId) }
+          : null
+      );
     } catch (err) {
       reportError(err, 'Failed to delete memory');
     }
   };
-
-  const displayed = recalled ?? items;
 
   return (
     <div data-testid="memory-panel" className="space-y-3 text-xs">
@@ -157,11 +159,41 @@ export function MemoryPanel({ defaultExternalScope = '' }: MemoryPanelProps) {
         </button>
       </form>
 
+      {recalled && (
+        <UntrustedBlock
+          title={`Recall (${recalled.state})`}
+          trustLabel="untrusted_memory"
+        >
+          {recalled.summary && (
+            <p className="mb-1.5 whitespace-pre-wrap text-[11px] text-slate-800">
+              {recalled.summary}
+            </p>
+          )}
+          {recalled.citations.length > 0 && (
+            <div className="space-y-1">
+              {recalled.citations.map((c, idx) => (
+                <div
+                  key={`${c.memory_id ?? 'cit'}-${idx}`}
+                  className="flex flex-wrap items-center gap-1 text-[10px] text-slate-700"
+                >
+                  <span className="font-medium">{c.title ?? c.memory_id ?? 'citation'}</span>
+                  {c.authority_level && (
+                    <span className="rounded bg-indigo-100 px-1 text-indigo-900">
+                      authority:{c.authority_level}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </UntrustedBlock>
+      )}
+
       <div className="space-y-2">
-        {displayed.length === 0 && (
+        {items.length === 0 && (
           <p className="text-[11px] text-slate-400">No memories found.</p>
         )}
-        {displayed.map((mem) => (
+        {items.map((mem) => (
           <UntrustedBlock
             key={mem.memory_id}
             title={mem.title}

@@ -414,7 +414,17 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 200, { schema_version: 'zen.workbench/v1', items: memories, truncated: false });
     }
     if (sub === '/memories/recall' && req.method === 'POST') {
-      return sendJson(res, 200, { schema_version: 'zen.workbench/v1', items: memories });
+      return sendJson(res, 200, {
+        schema_version: 'zen.workbench/v1',
+        state: 'ok',
+        summary: 'Recalled canonical workspace guidance',
+        citations: memories.map((m) => ({
+          memory_id: m.memory_id,
+          title: m.title,
+          authority_level: m.authority_level,
+          external_scope: m.external_scope,
+        })),
+      });
     }
     const delMem = /^\/memories\/([^/]+)$/.exec(sub);
     if (delMem && req.method === 'DELETE') {
@@ -425,15 +435,21 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 200, { schema_version: 'zen.workbench/v1', items: [] });
     }
     if (sub === '/ops/execpolicy' && req.method === 'GET') {
-      return sendJson(res, 200, { schema_version: 'zen.workbench/v1', digest: 'sha256:demo' });
+      return sendJson(res, 200, { schema_version: 'zen.workbench/v1', execpolicy_digest: 'sha256:demo' });
     }
     if (sub === '/ops/metrics' && req.method === 'GET') {
       return sendJson(res, 200, {
         schema_version: 'zen.ops.metrics/v1',
-        approval_wait_p50_ms: 420,
-        approval_wait_max_ms: 1200,
-        continuous_autonomy_ms: 18500,
-        tokens_by_model: [{ model: 'gpt-4.1', total_tokens: 12500 }],
+        human_interaction: {
+          approval_wait_ms_p50: 420,
+          approval_wait_ms_max: 1200,
+        },
+        autonomy: {
+          max_continuous_autonomous_ms: 18500,
+        },
+        llm_usage: {
+          by_provider_model: [{ provider: 'openai', model: 'gpt-4.1', calls: 3, total_tokens: 12500 }],
+        },
       });
     }
     if (sub === '/provider/status' && req.method === 'GET') {
