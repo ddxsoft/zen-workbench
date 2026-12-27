@@ -1,0 +1,136 @@
+import { useState } from 'react';
+import { Check, ShieldAlert, X } from 'lucide-react';
+import {
+  WorkbenchApiError,
+  type ApprovalCard,
+  type ApprovalScopeValue,
+} from '@zen-agent/workbench-sdk';
+import { useWorkbenchStore } from '../../store/workbenchStore.js';
+import { computeEffectiveApprovalScopes, isWriteOnlyOnceApproval } from './approvalPolicy.js';
+
+export interface ApprovalQueueProps {
+  approvals: ApprovalCard[];
+}
+
+export function ApprovalQueue({ approvals }: ApprovalQueueProps) {
+  const client = useWorkbenchStore((s) => s.client);
+  const refreshActiveSession = useWorkbenchStore((s) => s.refreshActiveSession);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [conflictNotice, setConflictNotice] = useState<string | null>(null);
+
+  if (approvals.length === 0) return null;
+
+  const respond = async (
+    card: ApprovalCard,
+    decision: 'approve' | 'deny',
+    scope?: ApprovalScopeValue
+  ) => {
+    if (!client) return;
+    setBusyId(card.approval_request_id);
+    setConflictNotice(null);
+    const effectiveScope: ApprovalScopeValue | undefined =
+      decision === 'approve'
+        ? isWriteOnlyOnceApproval(card)
+          ? 'once'
+          : (scope ?? 'once')
+        : undefined;
+    try {
+      await client.respondApproval(card.approval_request_id, {
+        decision,
+        approval_scope: effectiveScope,
+        expected_updated_at: card.updated_at,
+      });
+      await refreshActiveSession();
+    } catch (err) {
+      if (err instanceof WorkbenchApiError && err.status === 409) {
+        setConflictNotice('Approval state changed on server (409). Refreshed latest snapshot.');
+        await refreshActiveSession();
+      } else {
+        setConflictNotice(err instanceof Error ? err.message : 'Approval action failed');
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <div className="space-y-2" data-testid="approval-queue">
+      {conflictNotice && (
+        <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900">
+          {conflictNotice}
+        </div>
+      )}
+      {approvals.map((card) => {
+        const scopes = computeEffectiveApprovalScopes(card);
+        const onceOnly = isWriteOnlyOnceApproval(card);
+        const isBusy = busyId === card.approval_request_id;
+        return (
+          <div
+            key={card.approval_request_id}
+            data-testid={`approval-card-${card.approval_request_id}`}
+            className="rounded-lg border border-amber-300 bg-amber-50/70 p-3 text-xs text-slate-900"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-semibold text-amber-950">
+                <ShieldAlert className="h-4 w-4 text-amber-600" />
+                <span>Approval Required</span>
+                {card.classification && (
+                  <span className="rounded bg-amber-200/80 px-1.5 py-0.5 font-mono text-[10px]">
+                    {card.classification}
+                  </span>
+                )}
+              </div>
+              <span className="font-mono text-[10px] text-slate-500">
+                {card.approval_request_id}
+              </span>
+            </div>
+
+            {card.requested_action && (
+              <p className="mt-1.5 font-medium text-slate-800">{card.requested_action}</p>
+            )}
+            {card.command && (
+              <pre className="mt-1 overflow-x-auto rounded bg-slate-900 px-2 py-1 font-mono text-[11px] text-slate-100">
+                {card.command}
+              </pre>
+            )}
+            <div className="mt-1.5 flex flex-wrap gap-2 text-[11px] text-slate-600">
+              {card.cwd_relative && <span>cwd: {card.cwd_relative}</span>}
+              {card.path && <span>path: {card.path}</span>}
+              {card.server_id && <span>mcp: {card.server_id}</span>}
+              {card.mutation_scope && <span>scope: {card.mutation_scope}</span>}
+            </div>
+            {onceOnly && (
+              <p className="mt-1.5 text-[11px] text-amber-900">
+                Write / opaque-shell / MCP mutation approvals are strictly locked to Once-only.
+              </p>
+            )}
+
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+              {scopes.map((scope) => (
+                <button
+                  key={scope}
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void respond(card, 'approve', scope)}
+                  className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  <Check className="h-3 w-3" />
+                  <span>Approve ({scope})</span>
+                </button>
+              ))}
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => void respond(card, 'deny')}
+                className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+              >
+                <X className="h-3 w-3" />
+                <span>Deny</span>
+              </button>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
