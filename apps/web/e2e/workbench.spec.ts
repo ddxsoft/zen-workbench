@@ -105,11 +105,28 @@ test.describe('Zen Workbench E2E', () => {
     await skillsPanel.getByRole('button', { name: 'Confirm' }).click();
     await expect(skillsPanel).toContainText('Attached Skills (1)');
 
-    // MCP grants
+    // MCP grants & controlled check/revoke actions
     await page.getByRole('button', { name: 'MCP' }).click();
     const mcpPanel = page.getByTestId('mcp-panel');
-    await mcpPanel.getByRole('button', { name: 'Inspect Grants' }).click();
+    await expect(mcpPanel).toContainText('Stdio Write (Docker): Ready');
+    await expect(mcpPanel).toContainText('Remote Write (HTTP/SSE): Ready');
+    const localCard = mcpPanel.getByTestId('mcp-server-srv-local');
+    await localCard.getByRole('button', { name: 'Inspect Grants' }).click();
     await expect(mcpPanel).toContainText('srv-local.write_doc');
+
+    const remoteCard = mcpPanel.getByTestId('mcp-server-github_remote');
+    await expect(remoteCard).toContainText('write_external');
+    await expect(remoteCard).toContainText('https://mcp.github.example');
+    await remoteCard.getByRole('button', { name: 'Check / Refresh' }).click();
+    await expect(mcpPanel.getByTestId('mcp-status-banner')).toContainText(
+      'Remote MCP probe succeeded'
+    );
+    await expect(mcpPanel).toContainText('mcp.github_remote.create_issue');
+    await mcpPanel.getByRole('button', { name: 'Revoke', exact: true }).click();
+    await expect(mcpPanel.getByTestId('mcp-status-banner')).toContainText(
+      'Revoked grant mcp.github_remote.create_issue'
+    );
+    await expect(mcpPanel).toContainText('No tool grants recorded for this server.');
 
     // Memory & Ops/Metrics
     await page.getByRole('button', { name: 'Memory & Ops' }).click();

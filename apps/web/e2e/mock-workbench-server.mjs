@@ -88,6 +88,17 @@ let skillState = {
   pending: [],
 };
 
+let mcpRemoteGrants = [
+  {
+    normalized_tool_name: 'mcp.github_remote.create_issue',
+    risk_class: 'write_external',
+    workspace_scope: null,
+    network_scope: 'https://mcp.github.example',
+    approval_mode: 'once',
+    is_active: true,
+  },
+];
+
 let memories = [
   {
     memory_id: 'mem-1',
@@ -170,6 +181,8 @@ const server = createServer(async (req, res) => {
           sse_events: true,
           shell_async: true,
           mcp_write: true,
+          mcp_remote_write: true,
+          mcp_controls: true,
           provider_control: true,
           workspace_files: true,
           memories: true,
@@ -359,23 +372,146 @@ const server = createServer(async (req, res) => {
             read_only: false,
             runtime_state: 'connected',
             grant_status: 'ready',
+            active_mutation_grant_count: 1,
+            mutation_risk_class: 'write_workspace',
+            mutation_scope: 'docs/',
+            network_scope: null,
             descriptor_hint_conflicts: [],
+          },
+          {
+            server_id: 'github_remote',
+            display_name: 'GitHub Remote',
+            enabled: true,
+            transport: 'http',
+            read_only: false,
+            runtime_state: 'ready',
+            grant_status: mcpRemoteGrants.length > 0 ? 'partial' : 'missing',
+            active_mutation_grant_count: mcpRemoteGrants.length,
+            mutation_risk_class: 'write_external',
+            mutation_scope: null,
+            network_scope: 'https://mcp.github.example',
+            descriptor_hint_conflicts: ['conflict_issue'],
           },
         ],
       });
     }
-    if (sub === '/mcp/grants' && req.method === 'GET') {
-      return sendJson(res, 200, {
-        schema_version: 'zen.workbench/v1',
-        server_id: url.searchParams.get('server_id') ?? 'srv-local',
-        items: [
+    const mcpCheckMatch = /^\/mcp\/servers\/([^/]+)\/check$/.exec(sub);
+    if (mcpCheckMatch && req.method === 'POST') {
+      const serverId = decodeURIComponent(mcpCheckMatch[1]);
+      if (serverId === 'github_remote') {
+        mcpRemoteGrants = [
           {
-            normalized_tool_name: 'srv-local.write_doc',
-            risk_class: 'write_workspace',
-            workspace_scope: 'docs/',
+            normalized_tool_name: 'mcp.github_remote.create_issue',
+            risk_class: 'write_external',
+            workspace_scope: null,
+            network_scope: 'https://mcp.github.example',
+            approval_mode: 'once',
             is_active: true,
           },
-        ],
+        ];
+      }
+      const serverSnapshot = {
+        server_id: serverId,
+        display_name: serverId === 'github_remote' ? 'GitHub Remote' : 'Local MCP',
+        enabled: true,
+        transport: serverId === 'github_remote' ? 'http' : 'stdio',
+        read_only: false,
+        runtime_state: 'ready',
+        reason_code: 'mcp.ready',
+        grant_status: serverId === 'github_remote' ? 'partial' : 'ready',
+        active_mutation_grant_count: 1,
+        mutation_risk_class: serverId === 'github_remote' ? 'write_external' : 'write_workspace',
+        mutation_scope: serverId === 'github_remote' ? null : 'docs/',
+        network_scope: serverId === 'github_remote' ? 'https://mcp.github.example' : null,
+        descriptor_hint_conflicts: serverId === 'github_remote' ? ['conflict_issue'] : [],
+      };
+      return sendJson(res, 200, {
+        schema_version: 'zen.workbench/v1',
+        server: serverSnapshot,
+        check: {
+          checked_at: '2026-12-27T12:00:00Z',
+          runtime_state: 'ready',
+          reason_code: 'mcp.ready',
+          startup_result: 'ready',
+          transport_error_category: null,
+          grant_status: serverSnapshot.grant_status,
+          active_mutation_grant_count: 1,
+          mutation_scope: serverSnapshot.mutation_scope,
+          descriptor_hint_conflicts: serverSnapshot.descriptor_hint_conflicts,
+          tool_count: 3,
+          resource_count: 0,
+          message: 'Remote MCP probe succeeded',
+        },
+        grants: serverId === 'github_remote' ? mcpRemoteGrants : [],
+      });
+    }
+    const mcpRevokeOneMatch = /^\/mcp\/servers\/([^/]+)\/grants\/([^/]+)$/.exec(sub);
+    if (mcpRevokeOneMatch && req.method === 'DELETE') {
+      const serverId = decodeURIComponent(mcpRevokeOneMatch[1]);
+      const toolName = decodeURIComponent(mcpRevokeOneMatch[2]);
+      mcpRemoteGrants = mcpRemoteGrants.filter((g) => g.normalized_tool_name !== toolName);
+      return sendJson(res, 200, {
+        schema_version: 'zen.workbench/v1',
+        server_id: serverId,
+        normalized_tool_name: toolName,
+        revoked: true,
+        server: {
+          server_id: serverId,
+          display_name: 'GitHub Remote',
+          enabled: true,
+          transport: 'http',
+          read_only: false,
+          runtime_state: 'ready',
+          grant_status: mcpRemoteGrants.length > 0 ? 'partial' : 'missing',
+          active_mutation_grant_count: mcpRemoteGrants.length,
+          mutation_risk_class: 'write_external',
+          mutation_scope: null,
+          network_scope: 'https://mcp.github.example',
+          descriptor_hint_conflicts: ['conflict_issue'],
+        },
+      });
+    }
+    const mcpRevokeAllMatch = /^\/mcp\/servers\/([^/]+)\/grants$/.exec(sub);
+    if (mcpRevokeAllMatch && req.method === 'DELETE') {
+      const serverId = decodeURIComponent(mcpRevokeAllMatch[1]);
+      const count = mcpRemoteGrants.length;
+      mcpRemoteGrants = [];
+      return sendJson(res, 200, {
+        schema_version: 'zen.workbench/v1',
+        server_id: serverId,
+        revoked_count: count,
+        server: {
+          server_id: serverId,
+          display_name: 'GitHub Remote',
+          enabled: true,
+          transport: 'http',
+          read_only: false,
+          runtime_state: 'ready',
+          grant_status: 'missing',
+          active_mutation_grant_count: 0,
+          mutation_risk_class: 'write_external',
+          mutation_scope: null,
+          network_scope: 'https://mcp.github.example',
+          descriptor_hint_conflicts: ['conflict_issue'],
+        },
+      });
+    }
+    if (sub === '/mcp/grants' && req.method === 'GET') {
+      const serverId = url.searchParams.get('server_id') ?? 'srv-local';
+      return sendJson(res, 200, {
+        schema_version: 'zen.workbench/v1',
+        server_id: serverId,
+        items:
+          serverId === 'github_remote'
+            ? mcpRemoteGrants
+            : [
+                {
+                  normalized_tool_name: 'srv-local.write_doc',
+                  risk_class: 'write_workspace',
+                  workspace_scope: 'docs/',
+                  is_active: true,
+                },
+              ],
       });
     }
     if (/^\/sessions\/[^/]+\/files$/.test(sub) && req.method === 'GET') {

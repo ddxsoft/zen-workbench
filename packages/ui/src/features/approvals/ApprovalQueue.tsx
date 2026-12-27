@@ -43,7 +43,9 @@ export function ApprovalQueue({ approvals }: ApprovalQueueProps) {
       await refreshActiveSession();
     } catch (err) {
       if (err instanceof WorkbenchApiError && err.status === 409) {
-        setConflictNotice('Approval state changed on server (409). Refreshed latest snapshot.');
+        setConflictNotice(
+          'Approval state changed or MCP grant was revoked (409). Refreshed latest snapshot.'
+        );
         await refreshActiveSession();
       } else {
         setConflictNotice(err instanceof Error ? err.message : 'Approval action failed');
@@ -63,6 +65,11 @@ export function ApprovalQueue({ approvals }: ApprovalQueueProps) {
       {approvals.map((card) => {
         const scopes = computeEffectiveApprovalScopes(card);
         const onceOnly = isWriteOnlyOnceApproval(card);
+        const isRemoteMutation = Boolean(
+          card.mcp_network_scope ||
+            card.mcp_risk_class === 'write_external' ||
+            card.mcp_risk_class === 'vcs_mutation'
+        );
         const isBusy = busyId === card.approval_request_id;
         return (
           <div
@@ -71,12 +78,17 @@ export function ApprovalQueue({ approvals }: ApprovalQueueProps) {
             className="rounded-lg border border-amber-300 bg-amber-50/70 p-3 text-xs text-slate-900"
           >
             <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-1.5 font-semibold text-amber-950">
+              <div className="flex flex-wrap items-center gap-1.5 font-semibold text-amber-950">
                 <ShieldAlert className="h-4 w-4 text-amber-600" />
                 <span>Approval Required</span>
                 {card.classification && (
                   <span className="rounded bg-amber-200/80 px-1.5 py-0.5 font-mono text-[10px]">
                     {card.classification}
+                  </span>
+                )}
+                {card.mcp_risk_class && (
+                  <span className="rounded bg-rose-100 px-1.5 py-0.5 font-mono text-[10px] text-rose-900">
+                    {card.mcp_risk_class}
                   </span>
                 )}
               </div>
@@ -97,8 +109,18 @@ export function ApprovalQueue({ approvals }: ApprovalQueueProps) {
               {card.cwd_relative && <span>cwd: {card.cwd_relative}</span>}
               {card.path && <span>path: {card.path}</span>}
               {card.server_id && <span>mcp: {card.server_id}</span>}
+              {card.raw_tool_name && <span>tool: {card.raw_tool_name}</span>}
               {card.mutation_scope && <span>scope: {card.mutation_scope}</span>}
+              {card.mcp_network_scope && (
+                <span className="font-mono text-rose-900">origin: {card.mcp_network_scope}</span>
+              )}
             </div>
+            {isRemoteMutation && (
+              <p className="mt-1.5 rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] text-rose-900">
+                Remote external mutation: side effects on {card.mcp_network_scope ?? 'remote origin'}{' '}
+                cannot be rolled back locally.
+              </p>
+            )}
             {onceOnly && (
               <p className="mt-1.5 text-[11px] text-amber-900">
                 Write / opaque-shell / MCP mutation approvals are strictly locked to Once-only.

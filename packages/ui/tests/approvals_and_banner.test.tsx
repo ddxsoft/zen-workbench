@@ -19,11 +19,28 @@ function makeCard(overrides: Partial<ApprovalCard>): ApprovalCard {
 
 describe('approvalPolicy Once-only write lock', () => {
   it('locks workspace_write, opaque_shell, and write_workspace approvals strictly to ["once"]', () => {
-    for (const risk of ['workspace_write', 'opaque_shell', 'write_workspace', 'mcp_write']) {
+    for (const risk of [
+      'workspace_write',
+      'opaque_shell',
+      'write_workspace',
+      'mcp_write',
+      'write_external',
+      'vcs_mutation',
+      'external_mutation',
+    ]) {
       const card = makeCard({ risks: [risk], allowed_scopes: ['once', 'session', 'exact_rule'] });
       expect(isWriteOnlyOnceApproval(card)).toBe(true);
       expect(computeEffectiveApprovalScopes(card)).toEqual(['once']);
     }
+
+    const remoteOriginCard = makeCard({
+      risks: [],
+      mcp_network_scope: 'https://mcp.example.com',
+      mcp_risk_class: 'write_external',
+      allowed_scopes: ['once', 'session'],
+    });
+    expect(isWriteOnlyOnceApproval(remoteOriginCard)).toBe(true);
+    expect(computeEffectiveApprovalScopes(remoteOriginCard)).toEqual(['once']);
 
     const readCard = makeCard({ risks: ['read_only'], allowed_scopes: ['once', 'session'] });
     expect(isWriteOnlyOnceApproval(readCard)).toBe(false);

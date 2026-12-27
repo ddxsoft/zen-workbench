@@ -5,6 +5,9 @@ const WRITE_ONLY_ONCE_RISKS = new Set([
   'opaque_shell',
   'write_workspace',
   'mcp_write',
+  'write_external',
+  'vcs_mutation',
+  'external_mutation',
 ]);
 
 export function isWriteOnlyOnceApproval(card: ApprovalCard): boolean {
@@ -15,7 +18,10 @@ export function isWriteOnlyOnceApproval(card: ApprovalCard): boolean {
   if (card.classification && WRITE_ONLY_ONCE_RISKS.has(card.classification)) {
     return true;
   }
-  if (card.mutation_scope) {
+  if (card.mcp_risk_class && WRITE_ONLY_ONCE_RISKS.has(card.mcp_risk_class)) {
+    return true;
+  }
+  if (card.mutation_scope || card.mcp_network_scope) {
     return true;
   }
   return false;
