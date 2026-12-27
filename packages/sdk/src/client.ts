@@ -1,0 +1,371 @@
+import type { WorkbenchTransport } from './transport/types.js';
+import type {
+  ApprovalCard,
+  ApprovalListResponse,
+  CancelTurnRequest,
+  CapabilitiesResponse,
+  ConfirmSkillRequest,
+  CreateSessionRequest,
+  FileContentResponse,
+  FileListResponse,
+  FileSearchResponse,
+  McpGrantListResponse,
+  McpServerListResponse,
+  MemoryItemResponse,
+  MemoryListResponse,
+  OpsMetricsQuery,
+  OpsMetricsResponse,
+  OutputArtifactReadParams,
+  OutputArtifactResponse,
+  PendingInteractionResponse,
+  PlanModeRequest,
+  PrepareSkillRequest,
+  ProgramRunListResponse,
+  ProviderModelsResponse,
+  ProviderProfilesResponse,
+  ProviderStatusResponse,
+  RecallMemoriesRequest,
+  RecallMemoriesResponse,
+  RememberMemoryRequest,
+  RememberedApprovalListResponse,
+  ResolveInteractionRequest,
+  RespondApprovalRequest,
+  RespondApprovalResponse,
+  SessionListResponse,
+  SessionSkillMutationResponse,
+  SessionSkillStateResponse,
+  SessionSummary,
+  SetSkillStageRequest,
+  ShellRunListResponse,
+  SkillCatalogResponse,
+  SubmitTurnRequest,
+  SubmitTurnResponse,
+  SwitchModelRequest,
+  SwitchModelResponse,
+  SwitchProviderProfileRequest,
+  SwitchProviderProfileResponse,
+  TranscriptResponse,
+} from './types/index.js';
+
+function withQuery(path: string, params: Record<string, string | number | boolean | undefined | null>): string {
+  const qs = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') {
+      qs.set(key, String(value));
+    }
+  }
+  const encoded = qs.toString();
+  return encoded ? `${path}?${encoded}` : path;
+}
+
+const enc = (value: string): string => encodeURIComponent(value);
+
+/**
+ * Typed client covering all 42 distinct paths / 44 operations of `zen.workbench/v1`.
+ */
+export class WorkbenchClient {
+  readonly transport: WorkbenchTransport;
+
+  constructor(transport: WorkbenchTransport) {
+    this.transport = transport;
+  }
+
+  // --- Capabilities & Sessions (9 ops; SSE is opened via transport.openEventStream) ---
+
+  getCapabilities(): Promise<CapabilitiesResponse> {
+    return this.transport.fetchJson('/capabilities');
+  }
+
+  listSessions(limit?: number): Promise<SessionListResponse> {
+    return this.transport.fetchJson(withQuery('/sessions', { limit }));
+  }
+
+  createSession(body: CreateSessionRequest = {}): Promise<SessionSummary> {
+    return this.transport.fetchJson('/sessions', { method: 'POST', body });
+  }
+
+  getSession(sessionId: string): Promise<SessionSummary> {
+    return this.transport.fetchJson(`/sessions/${enc(sessionId)}`);
+  }
+
+  getSessionTranscript(sessionId: string, limit?: number): Promise<TranscriptResponse> {
+    return this.transport.fetchJson(withQuery(`/sessions/${enc(sessionId)}/transcript`, { limit }));
+  }
+
+  submitTurn(sessionId: string, body: SubmitTurnRequest): Promise<SubmitTurnResponse> {
+    return this.transport.fetchJson(`/sessions/${enc(sessionId)}/turns`, {
+      method: 'POST',
+      body,
+    });
+  }
+
+  cancelTurn(
+    sessionId: string,
+    turnId: string,
+    body?: CancelTurnRequest
+  ): Promise<Record<string, unknown>> {
+    return this.transport.fetchJson(`/sessions/${enc(sessionId)}/turns/${enc(turnId)}/cancel`, {
+      method: 'POST',
+      body: body ?? {},
+    });
+  }
+
+  interruptSession(sessionId: string): Promise<Record<string, unknown>> {
+    return this.transport.fetchJson(`/sessions/${enc(sessionId)}/interrupt`, {
+      method: 'POST',
+      body: {},
+    });
+  }
+
+  setPlanMode(sessionId: string, body: PlanModeRequest): Promise<Record<string, unknown>> {
+    return this.transport.fetchJson(`/sessions/${enc(sessionId)}/plan-mode`, {
+      method: 'PUT',
+      body,
+    });
+  }
+
+  // --- Approvals & Interactions (7 ops) ---
+
+  listSessionApprovals(
+    sessionId: string,
+    state?: 'pending' | 'all'
+  ): Promise<ApprovalListResponse> {
+    return this.transport.fetchJson(withQuery(`/sessions/${enc(sessionId)}/approvals`, { state }));
+  }
+
+  getApproval(approvalId: string): Promise<ApprovalCard> {
+    return this.transport.fetchJson(`/approvals/${enc(approvalId)}`);
+  }
+
+  listRememberedApprovals(): Promise<RememberedApprovalListResponse> {
+    return this.transport.fetchJson('/approvals/remembered');
+  }
+
+  revokeRememberedApproval(id: string): Promise<Record<string, unknown>> {
+    return this.transport.fetchJson(`/approvals/remembered/${enc(id)}`, { method: 'DELETE' });
+  }
+
+  respondApproval(
+    approvalId: string,
+    body: RespondApprovalRequest
+  ): Promise<RespondApprovalResponse> {
+    return this.transport.fetchJson(`/approvals/${enc(approvalId)}/respond`, {
+      method: 'POST',
+      body,
+    });
+  }
+
+  getPendingInteraction(sessionId: string): Promise<PendingInteractionResponse> {
+    return this.transport.fetchJson(`/sessions/${enc(sessionId)}/interaction`);
+  }
+
+  resolveInteraction(
+    sessionId: string,
+    interactionId: string,
+    body: ResolveInteractionRequest
+  ): Promise<Record<string, unknown>> {
+    return this.transport.fetchJson(
+      `/sessions/${enc(sessionId)}/interaction/${enc(interactionId)}/resolve`,
+      { method: 'POST', body }
+    );
+  }
+
+  // --- Skills & Stages (6 ops) ---
+
+  listSkillCatalog(params?: {
+    refresh?: boolean;
+    workspace_id?: string;
+  }): Promise<SkillCatalogResponse> {
+    return this.transport.fetchJson(withQuery('/skills/catalog', params ?? {}));
+  }
+
+  listSessionSkills(sessionId: string, refresh?: boolean): Promise<SessionSkillStateResponse> {
+    return this.transport.fetchJson(withQuery(`/sessions/${enc(sessionId)}/skills`, { refresh }));
+  }
+
+  prepareSessionSkill(
+    sessionId: string,
+    body: PrepareSkillRequest
+  ): Promise<Record<string, unknown>> {
+    return this.transport.fetchJson(`/sessions/${enc(sessionId)}/skills/prepare`, {
+      method: 'POST',
+      body,
+    });
+  }
+
+  confirmSessionSkill(
+    sessionId: string,
+    body: ConfirmSkillRequest
+  ): Promise<SessionSkillMutationResponse> {
+    return this.transport.fetchJson(`/sessions/${enc(sessionId)}/skills/confirm`, {
+      method: 'POST',
+      body,
+    });
+  }
+
+  setSessionSkillStage(
+    sessionId: string,
+    body: SetSkillStageRequest
+  ): Promise<SessionSkillMutationResponse> {
+    return this.transport.fetchJson(`/sessions/${enc(sessionId)}/skills/stage`, {
+      method: 'PUT',
+      body,
+    });
+  }
+
+  detachSessionSkill(
+    sessionId: string,
+    skillName: string,
+    expectedRevision: number
+  ): Promise<SessionSkillMutationResponse> {
+    return this.transport.fetchJson(
+      withQuery(`/sessions/${enc(sessionId)}/skills/${enc(skillName)}`, {
+        expected_revision: expectedRevision,
+      }),
+      { method: 'DELETE' }
+    );
+  }
+
+  // --- MCP (2 ops) ---
+
+  listMcpServers(): Promise<McpServerListResponse> {
+    return this.transport.fetchJson('/mcp/servers');
+  }
+
+  listMcpGrants(serverId: string): Promise<McpGrantListResponse> {
+    return this.transport.fetchJson(withQuery('/mcp/grants', { server_id: serverId }));
+  }
+
+  // --- Programs, Shell Runs, Artifacts & Ops (7 ops) ---
+
+  listPrograms(): Promise<Record<string, unknown>> {
+    return this.transport.fetchJson('/programs');
+  }
+
+  listProgramRuns(params?: {
+    session_id?: string;
+    program_id?: string;
+    intent_id?: string;
+    limit?: number;
+  }): Promise<ProgramRunListResponse> {
+    return this.transport.fetchJson(withQuery('/programs/runs', params ?? {}));
+  }
+
+  listShellRuns(sessionId: string): Promise<ShellRunListResponse> {
+    return this.transport.fetchJson(`/sessions/${enc(sessionId)}/shell-runs`);
+  }
+
+  cancelShellRun(
+    sessionId: string,
+    handleId: string,
+    waitSecs?: number
+  ): Promise<Record<string, unknown>> {
+    return this.transport.fetchJson(
+      `/sessions/${enc(sessionId)}/shell-runs/${enc(handleId)}/cancel`,
+      {
+        method: 'POST',
+        body: waitSecs !== undefined ? { wait_secs: waitSecs } : {},
+      }
+    );
+  }
+
+  readOutputArtifact(
+    sessionId: string,
+    artifactId: string,
+    params?: OutputArtifactReadParams
+  ): Promise<OutputArtifactResponse> {
+    return this.transport.fetchJson(
+      withQuery(`/sessions/${enc(sessionId)}/output-artifacts/${enc(artifactId)}`, {
+        stream: params?.stream,
+        offset_bytes: params?.offset_bytes,
+        limit_bytes: params?.limit_bytes,
+        grep_pattern: params?.grep_pattern,
+      })
+    );
+  }
+
+  getOpsMetrics(query?: OpsMetricsQuery): Promise<OpsMetricsResponse> {
+    return this.transport.fetchJson(withQuery('/ops/metrics', { ...(query ?? {}) }));
+  }
+
+  getOpsExecpolicy(): Promise<Record<string, unknown>> {
+    return this.transport.fetchJson('/ops/execpolicy');
+  }
+
+  // --- Provider / Model / Profile Control (5 ops) ---
+
+  getProviderStatus(): Promise<ProviderStatusResponse> {
+    return this.transport.fetchJson('/provider/status');
+  }
+
+  listProviderModels(): Promise<ProviderModelsResponse> {
+    return this.transport.fetchJson('/provider/models');
+  }
+
+  switchProviderModel(body: SwitchModelRequest): Promise<SwitchModelResponse> {
+    return this.transport.fetchJson('/provider/model', { method: 'PUT', body });
+  }
+
+  listProviderProfiles(): Promise<ProviderProfilesResponse> {
+    return this.transport.fetchJson('/provider/profiles');
+  }
+
+  switchProviderProfile(
+    body: SwitchProviderProfileRequest
+  ): Promise<SwitchProviderProfileResponse> {
+    return this.transport.fetchJson('/provider/profile', { method: 'PUT', body });
+  }
+
+  // --- Readonly Workspace Files (3 ops) ---
+
+  listSessionFiles(
+    sessionId: string,
+    params?: { path?: string; depth?: number; limit?: number }
+  ): Promise<FileListResponse> {
+    return this.transport.fetchJson(
+      withQuery(`/sessions/${enc(sessionId)}/files`, params ?? {})
+    );
+  }
+
+  readSessionFileContent(
+    sessionId: string,
+    params: { path: string; offset_bytes?: number; limit_bytes?: number }
+  ): Promise<FileContentResponse> {
+    return this.transport.fetchJson(
+      withQuery(`/sessions/${enc(sessionId)}/files/content`, params)
+    );
+  }
+
+  searchSessionFiles(
+    sessionId: string,
+    params: { q: string; path?: string; case_sensitive?: boolean; limit?: number }
+  ): Promise<FileSearchResponse> {
+    return this.transport.fetchJson(
+      withQuery(`/sessions/${enc(sessionId)}/files/search`, params)
+    );
+  }
+
+  // --- Scoped Memories (4 ops) ---
+
+  listMemories(params?: {
+    workspace_id?: string;
+    session_id?: string;
+    scope?: string;
+    external_scope?: string;
+    limit?: number;
+  }): Promise<MemoryListResponse> {
+    return this.transport.fetchJson(withQuery('/memories', params ?? {}));
+  }
+
+  rememberMemory(body: RememberMemoryRequest): Promise<MemoryItemResponse> {
+    return this.transport.fetchJson('/memories', { method: 'POST', body });
+  }
+
+  recallMemories(body: RecallMemoriesRequest): Promise<RecallMemoriesResponse> {
+    return this.transport.fetchJson('/memories/recall', { method: 'POST', body });
+  }
+
+  deleteMemory(memoryId: string): Promise<Record<string, unknown>> {
+    return this.transport.fetchJson(`/memories/${enc(memoryId)}`, { method: 'DELETE' });
+  }
+}
