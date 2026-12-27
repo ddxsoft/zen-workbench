@@ -19,7 +19,7 @@ function makeCard(overrides: Partial<ApprovalCard>): ApprovalCard {
 
 describe('approvalPolicy Once-only write lock', () => {
   it('locks workspace_write, opaque_shell, and write_workspace approvals strictly to ["once"]', () => {
-    for (const risk of ['workspace_write', 'opaque_shell', 'write_workspace']) {
+    for (const risk of ['workspace_write', 'opaque_shell', 'write_workspace', 'mcp_write']) {
       const card = makeCard({ risks: [risk], allowed_scopes: ['once', 'session', 'exact_rule'] });
       expect(isWriteOnlyOnceApproval(card)).toBe(true);
       expect(computeEffectiveApprovalScopes(card)).toEqual(['once']);

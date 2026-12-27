@@ -33,8 +33,11 @@ export function ZenCopilotPanel({
 }: ZenCopilotPanelProps) {
   const connected = useWorkbenchStore((s) => s.connected);
   const authNotice = useWorkbenchStore((s) => s.authNotice);
+  const bannerError = useWorkbenchStore((s) => s.bannerError);
+  const dismissBannerError = useWorkbenchStore((s) => s.dismissBannerError);
   const initClient = useWorkbenchStore((s) => s.initClient);
   const connectWithCredentials = useWorkbenchStore((s) => s.connectWithCredentials);
+  const stopEventStream = useWorkbenchStore((s) => s.stopEventStream);
   const sessions = useWorkbenchStore((s) => s.sessions);
   const activeSessionId = useWorkbenchStore((s) => s.activeSessionId);
   const selectSession = useWorkbenchStore((s) => s.selectSession);
@@ -47,7 +50,10 @@ export function ZenCopilotPanel({
     if (initialCredentials) {
       void connectWithCredentials(initialCredentials);
     }
-  }, [client, initialCredentials, initClient, connectWithCredentials]);
+    return () => {
+      stopEventStream();
+    };
+  }, [client, initialCredentials, initClient, connectWithCredentials, stopEventStream]);
 
   if (!connected) {
     return (
@@ -105,6 +111,22 @@ export function ZenCopilotPanel({
       )}
 
       <StagePillBar />
+
+      {bannerError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between border-b border-rose-200 bg-rose-50 px-3 py-1.5 text-[11px] text-rose-800"
+        >
+          <span className="truncate">{bannerError}</span>
+          <button
+            type="button"
+            onClick={dismissBannerError}
+            className="ml-2 shrink-0 rounded px-1.5 py-0.5 font-medium hover:bg-rose-100"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {(activeStopDirective || pendingApprovals.length > 0 || pendingInteraction?.interaction) && (
         <div className="space-y-2 border-b border-slate-200 bg-slate-50 px-3 py-2">

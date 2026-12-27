@@ -47,6 +47,7 @@ export function ZenWorkbenchApp({
   const dismissBannerError = useWorkbenchStore((s) => s.dismissBannerError);
   const initClient = useWorkbenchStore((s) => s.initClient);
   const connectWithCredentials = useWorkbenchStore((s) => s.connectWithCredentials);
+  const stopEventStream = useWorkbenchStore((s) => s.stopEventStream);
   const activeSessionId = useWorkbenchStore((s) => s.activeSessionId);
   const pendingApprovals = useWorkbenchStore((s) => s.pendingApprovals);
   const pendingInteraction = useWorkbenchStore((s) => s.pendingInteraction);
@@ -60,7 +61,10 @@ export function ZenWorkbenchApp({
     if (initialCredentials) {
       void connectWithCredentials(initialCredentials);
     }
-  }, [client, registry, initialCredentials, initClient, connectWithCredentials]);
+    return () => {
+      stopEventStream();
+    };
+  }, [client, registry, initialCredentials, initClient, connectWithCredentials, stopEventStream]);
 
   if (!connected) {
     return (
@@ -117,7 +121,7 @@ export function ZenWorkbenchApp({
           )}
 
           <ChatTimeline plugins={plugins} />
-          <LiveMultiHandleStrip />
+          <LiveMultiHandleStrip onOpenInspector={() => setActiveInspectorTab('runs')} />
           <TurnComposer />
         </main>
 

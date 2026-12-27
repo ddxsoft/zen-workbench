@@ -58,6 +58,7 @@ export interface WorkbenchStoreState {
   initClient: (client: WorkbenchClient, registry?: AgentInstanceRegistry) => void;
   connectWithCredentials: (creds: WorkbenchCredentials) => Promise<boolean>;
   handleUnauthorized: (message?: string) => void;
+  reportError: (err: unknown, fallback?: string) => void;
   dismissBannerError: () => void;
   setInspectorOpen: (open: boolean) => void;
   setActiveInspectorTab: (tab: string) => void;
@@ -115,6 +116,14 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
       authNotice: message ?? 'Session token expired or invalidated (401). Please reconnect.',
       sseStatus: 'closed',
     });
+  },
+
+  reportError(err, fallback = 'Workbench operation failed') {
+    if (err instanceof WorkbenchApiError && err.status === 401) {
+      get().handleUnauthorized(err.message);
+      return;
+    }
+    set({ bannerError: err instanceof Error ? err.message : fallback });
   },
 
   dismissBannerError() {
@@ -223,7 +232,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
       await get().selectSession(created.session_id);
       return created;
     } catch (err) {
-      set({ bannerError: err instanceof Error ? err.message : 'Failed to create session' });
+      get().reportError(err, 'Failed to create session');
       return null;
     }
   },
@@ -243,8 +252,9 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
     await get().refreshActiveSession();
 
     const client = get().client;
-    if (!client || !get().connected) return;
+    if (!client || !get().connected || get().activeSessionId !== sessionId) return;
 
+    get().stopEventStream();
     const controller = new AbortController();
     set({ streamAbort: controller });
     void connectSessionEventStream({
@@ -261,8 +271,15 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
         if (get().activeSessionId !== sessionId) return;
         const nextStream = reduceWorkbenchEvent(get().streamState, event);
         set({ streamState: nextStream });
-        if (
-          event.event_type === 'TurnCompleted' ||
+        if (event.event_type === 'TurnCompleted') {
+          void get()
+            .refreshActiveSession()
+            .then(() => {
+              if (get().activeSessionId !== sessionId) return;
+              const cur = get().streamState;
+              set({ streamState: { ...cur, events: [] } });
+            });
+        } else if (
           event.event_type === 'ApprovalRequested' ||
           event.event_type === 'ApprovalResolved' ||
           event.event_type === 'InteractionRequested' ||

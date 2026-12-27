@@ -6,6 +6,7 @@ import {
   extractBootstrapHashToken,
   type WorkbenchCredentials,
 } from '@zen-agent/workbench-sdk';
+import { useWorkbenchStore } from '@zen-agent/workbench-ui';
 import { App } from './App.js';
 import './styles.css';
 
@@ -24,6 +25,9 @@ const defaultBaseUrl = isDevCors
 
 const transport = new BrowserFetchTransport({
   kind: isDevCors ? 'browser-cors' : 'browser-same-origin',
+  onUnauthorized: () => {
+    useWorkbenchStore.getState().handleUnauthorized();
+  },
 });
 
 const client = new WorkbenchClient(transport);

@@ -20,6 +20,13 @@ export function ReadonlyFilesPanel() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    setCurrentPath('.');
+    setSelectedFile(null);
+    setSearchMatches(null);
+    setError(null);
+  }, [sessionId]);
+
+  useEffect(() => {
     if (!client || !sessionId) return;
     let cancelled = false;
     setError(null);
@@ -96,28 +103,32 @@ export function ReadonlyFilesPanel() {
       {error && <p className="rounded bg-rose-50 px-2 py-1 text-[11px] text-rose-700">{error}</p>}
 
       {searchMatches !== null && (
-        <div className="max-h-36 space-y-1 overflow-y-auto rounded border border-slate-200 bg-slate-50 p-2">
-          <div className="flex items-center justify-between text-[10px] font-medium text-slate-600">
-            <span>Search results ({searchMatches.length})</span>
+        <UntrustedBlock
+          title={`Search results (${searchMatches.length})`}
+          trustLabel="untrusted_workspace_file"
+        >
+          <div className="mb-1 flex justify-end">
             <button
               type="button"
               onClick={() => setSearchMatches(null)}
-              className="text-sky-700 hover:underline"
+              className="text-[10px] text-sky-700 hover:underline"
             >
               Clear
             </button>
           </div>
-          {searchMatches.map((m, i) => (
-            <button
-              key={`${m.path}:${m.line_number}:${i}`}
-              type="button"
-              onClick={() => void openFile(m.path, 0)}
-              className="block w-full truncate rounded px-1.5 py-0.5 text-left font-mono text-[11px] hover:bg-slate-200"
-            >
-              {m.path}:{m.line_number} — {m.line}
-            </button>
-          ))}
-        </div>
+          <div className="max-h-32 space-y-1 overflow-y-auto">
+            {searchMatches.map((m, i) => (
+              <button
+                key={`${m.path}:${m.line_number}:${i}`}
+                type="button"
+                onClick={() => void openFile(m.path, 0)}
+                className="block w-full truncate rounded px-1.5 py-0.5 text-left font-mono text-[11px] hover:bg-amber-100/70"
+              >
+                {m.path}:{m.line_number} — {m.line}
+              </button>
+            ))}
+          </div>
+        </UntrustedBlock>
       )}
 
       <div className="max-h-44 space-y-0.5 overflow-y-auto rounded border border-slate-200 p-1.5">

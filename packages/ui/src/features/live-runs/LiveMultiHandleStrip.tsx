@@ -8,14 +8,18 @@ import { useWorkbenchStore } from '../../store/workbenchStore.js';
  * `wakeup_disposition` projection. One-click cancel is exposed ONLY for shell
  * handles (`POST /sessions/:id/shell-runs/:handle_id/cancel`).
  */
-export function LiveMultiHandleStrip() {
+export interface LiveMultiHandleStripProps {
+  onOpenInspector?: () => void;
+}
+
+export function LiveMultiHandleStrip({ onOpenInspector }: LiveMultiHandleStripProps = {}) {
   const client = useWorkbenchStore((s) => s.client);
   const activeSessionId = useWorkbenchStore((s) => s.activeSessionId);
   const shellRuns = useWorkbenchStore((s) => s.shellRuns);
   const programRuns = useWorkbenchStore((s) => s.programRuns);
   const wakeupByHandle = useWorkbenchStore((s) => s.streamState.wakeupByHandle);
   const refreshActiveSession = useWorkbenchStore((s) => s.refreshActiveSession);
-  const setActiveInspectorTab = useWorkbenchStore((s) => s.setActiveInspectorTab);
+  const reportError = useWorkbenchStore((s) => s.reportError);
 
   const [expanded, setExpanded] = useState(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
@@ -32,6 +36,8 @@ export function LiveMultiHandleStrip() {
     try {
       await client.cancelShellRun(activeSessionId, handleId);
       await refreshActiveSession();
+    } catch (err) {
+      reportError(err, 'Failed to cancel shell run');
     } finally {
       setCancellingId(null);
     }
@@ -54,14 +60,16 @@ export function LiveMultiHandleStrip() {
           </span>
           {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
         </button>
-        <button
-          type="button"
-          onClick={() => setActiveInspectorTab('runs')}
-          className="inline-flex items-center gap-1 text-[11px] text-sky-700 hover:underline"
-        >
-          <span>Inspector</span>
-          <ExternalLink className="h-3 w-3" />
-        </button>
+        {onOpenInspector && (
+          <button
+            type="button"
+            onClick={onOpenInspector}
+            className="inline-flex items-center gap-1 text-[11px] text-sky-700 hover:underline"
+          >
+            <span>Inspector</span>
+            <ExternalLink className="h-3 w-3" />
+          </button>
+        )}
       </div>
 
       {expanded && (

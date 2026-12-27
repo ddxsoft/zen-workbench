@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { OctagonX, Send, Square } from 'lucide-react';
 import { useWorkbenchStore } from '../../store/workbenchStore.js';
 
@@ -7,11 +7,16 @@ export function TurnComposer() {
   const activeSessionId = useWorkbenchStore((s) => s.activeSessionId);
   const createSession = useWorkbenchStore((s) => s.createSession);
   const refreshActiveSession = useWorkbenchStore((s) => s.refreshActiveSession);
+  const reportError = useWorkbenchStore((s) => s.reportError);
 
   const [prompt, setPrompt] = useState('');
   const [subagentPreset, setSubagentPreset] = useState('');
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    setActiveTurnId(null);
+  }, [activeSessionId]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -32,6 +37,8 @@ export function TurnComposer() {
       setActiveTurnId(res.turn_id);
       setPrompt('');
       await refreshActiveSession();
+    } catch (err) {
+      reportError(err, 'Failed to submit turn');
     } finally {
       setSubmitting(false);
     }
@@ -39,16 +46,24 @@ export function TurnComposer() {
 
   const handleCancelTurn = async () => {
     if (!client || !activeSessionId || !activeTurnId) return;
-    await client.cancelTurn(activeSessionId, activeTurnId, { reason: 'user cancelled from workbench' });
-    setActiveTurnId(null);
-    await refreshActiveSession();
+    try {
+      await client.cancelTurn(activeSessionId, activeTurnId, { reason: 'user cancelled from workbench' });
+      setActiveTurnId(null);
+      await refreshActiveSession();
+    } catch (err) {
+      reportError(err, 'Failed to cancel turn');
+    }
   };
 
   const handleInterrupt = async () => {
     if (!client || !activeSessionId) return;
-    await client.interruptSession(activeSessionId);
-    setActiveTurnId(null);
-    await refreshActiveSession();
+    try {
+      await client.interruptSession(activeSessionId);
+      setActiveTurnId(null);
+      await refreshActiveSession();
+    } catch (err) {
+      reportError(err, 'Failed to interrupt session');
+    }
   };
 
   return (

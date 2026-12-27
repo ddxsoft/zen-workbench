@@ -22,6 +22,7 @@ export function WorkbenchHeader({ plugins = [] }: WorkbenchHeaderProps) {
   const connectWithCredentials = useWorkbenchStore((s) => s.connectWithCredentials);
   const refreshCore = useWorkbenchStore((s) => s.refreshCore);
   const refreshActiveSession = useWorkbenchStore((s) => s.refreshActiveSession);
+  const reportError = useWorkbenchStore((s) => s.reportError);
 
   const [switching, setSwitching] = useState(false);
 
@@ -34,6 +35,8 @@ export function WorkbenchHeader({ plugins = [] }: WorkbenchHeaderProps) {
     try {
       await client.switchProviderModel({ model });
       await refreshCore();
+    } catch (err) {
+      reportError(err, 'Failed to switch model');
     } finally {
       setSwitching(false);
     }
@@ -45,6 +48,8 @@ export function WorkbenchHeader({ plugins = [] }: WorkbenchHeaderProps) {
     try {
       await client.switchProviderProfile({ profile_name: profileName });
       await refreshCore();
+    } catch (err) {
+      reportError(err, 'Failed to switch provider profile');
     } finally {
       setSwitching(false);
     }
@@ -56,6 +61,8 @@ export function WorkbenchHeader({ plugins = [] }: WorkbenchHeaderProps) {
     try {
       await client.setPlanMode(activeSession.session_id, { enabled: !activeSession.plan_mode });
       await refreshActiveSession();
+    } catch (err) {
+      reportError(err, 'Failed to toggle plan mode');
     } finally {
       setSwitching(false);
     }
