@@ -59,6 +59,7 @@ export function ZenCopilotPanel({
   const activeStopDirective = useWorkbenchStore((s) => s.streamState.activeStopDirective);
   const [drawerTab, setDrawerTab] = useState<'files' | 'runs' | null>(null);
 
+  const [portal, setPortal] = useState<HTMLDivElement | null>(null);
   const scope = embedded ? externalScope : undefined;
   useLayoutEffect(() => {
     if (embedded) useWorkbenchStore.setState(useWorkbenchStore.getInitialState());
@@ -107,6 +108,7 @@ export function ZenCopilotPanel({
 
   return (
     <div
+      ref={setPortal}
       data-testid="zen-copilot-panel"
       className={panelClass}
     >
@@ -192,9 +194,13 @@ export function ZenCopilotPanel({
       <TurnComposer key={scope} embedded={embedded} canSubmit={canSubmit} />
 
       <Dialog.Root open={drawerTab !== null} onOpenChange={(open) => !open && setDrawerTab(null)}>
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 bg-slate-900/30" />
-          <Dialog.Content className="fixed right-0 top-0 flex h-full w-full max-w-md flex-col bg-white shadow-xl">
+        <Dialog.Portal container={portal}>
+          <Dialog.Overlay data-testid="copilot-overlay" className="fixed inset-0 bg-slate-900/30" />
+          <Dialog.Content
+            aria-describedby={undefined}
+            className="fixed right-0 top-0 flex h-full w-full max-w-md flex-col bg-white shadow-xl"
+          >
+            <Dialog.Title className="sr-only">{embedded ? 'Program Runs' : 'Files and Runs'}</Dialog.Title>
             <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2 text-xs">
               {embedded ? <span>Program Runs</span> : (
                 <div className="flex gap-2">

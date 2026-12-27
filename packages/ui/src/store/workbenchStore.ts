@@ -242,6 +242,9 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
       const firstId = sessionsRes.items[0]?.session_id ?? null;
       if (!currentId && firstId) {
         await get().selectSession(firstId);
+      } else if (currentId && !get().streamAbort) {
+        // Unlocking after a 401 restores the snapshot and the stopped stream.
+        await get().selectSession(currentId, get().streamState.lastSequenceNo);
       } else if (currentId) {
         await get().refreshActiveSession();
       }

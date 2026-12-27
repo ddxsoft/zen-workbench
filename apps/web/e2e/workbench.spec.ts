@@ -21,7 +21,9 @@ test.describe('Zen Workbench E2E', () => {
     }));
     expect(storageKeys).toEqual({ local: 0, session: 0 });
 
-    // Simulate server token rotation -> 401 returns to unlock screen
+    // Wait for the initial snapshot and stream so only the New request sees the rotated token.
+    const stream = page.locator('[title="SSE: connected"]');
+    await expect(stream).toBeVisible();
     const rotated = await (await request.post('/__test/rotate-token')).json();
     await page.getByRole('button', { name: 'New' }).click();
     await expect(page.getByText('Unlock Workbench')).toBeVisible();
@@ -29,6 +31,7 @@ test.describe('Zen Workbench E2E', () => {
     await page.getByLabel('Bootstrap Token (64-hex from workbench.json)').fill(rotated.token);
     await page.getByRole('button', { name: 'Unlock Workbench' }).click();
     await expect(page.getByText('Zen Workbench')).toBeVisible();
+    await expect(stream).toBeVisible();
   });
 
   test('2. creates session, renders chat transcript with XSS neutralized, and submits turn', async ({
@@ -150,5 +153,38 @@ test.describe('Zen Workbench E2E', () => {
     await expect(copilot).toBeVisible();
     await expect(copilot).toContainText('Zen Copilot');
     await expect(copilot).toContainText('scope:proj-alpha');
+  });
+
+  test('7. verifies packaged style isolation and the scoped runs portal', async ({ page }) => {
+    // Load only the shipped stylesheet, without the standalone app's Tailwind reset.
+    await page.route('**/assets/*.css', (route) => route.fulfill({ contentType: 'text/css', body: '' }));
+    await page.goto(`/embed?embedded=1#zen_bootstrap=${TOKEN}`);
+    const panel = page.getByTestId('zen-copilot-panel');
+    await expect(panel.getByText('Zen Copilot')).toBeVisible();
+    await page.evaluate(() => {
+      document.getElementById('root')!.style.height = '420px';
+      const outside = document.createElement('div');
+      outside.id = 'outside';
+      outside.className = 'flex h-full bg-white';
+      document.body.append(outside);
+    });
+    const hostStyle = () => page.locator('#outside').evaluate((el) => {
+      const style = getComputedStyle(el);
+      return [style.display, style.backgroundColor, style.getPropertyValue('--color-white'),
+        getComputedStyle(document.body).margin];
+    });
+    const before = await hostStyle();
+    await page.addStyleTag({ path: '../../packages/ui/dist/styles.css' });
+    expect(await hostStyle()).toEqual(before);
+    await expect(panel).toHaveCSS('height', '420px');
+    await expect(panel).toHaveCSS('display', 'flex');
+    await expect(panel).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await panel.getByRole('button', { name: 'Open Program Runs' }).click();
+    const drawer = panel.getByRole('dialog');
+    await expect(drawer).toHaveCSS('position', 'fixed');
+    await expect(drawer).toHaveCSS('display', 'flex');
+    await expect(panel.locator('[data-testid="copilot-overlay"]')).toHaveCSS('position', 'fixed');
+    await drawer.getByRole('button', { name: 'Close Drawer' }).click();
+    await expect(drawer).toBeHidden();
   });
 });
