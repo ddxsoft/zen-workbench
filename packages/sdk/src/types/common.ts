@@ -18,6 +18,8 @@ export interface WorkbenchFeatureFlags {
   sse_events: boolean;
   shell_async: boolean;
   mcp_write: boolean;
+  mcp_remote_write?: boolean;
+  mcp_controls?: boolean;
   provider_control: boolean;
   workspace_files: boolean;
   memories: boolean;

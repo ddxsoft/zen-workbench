@@ -18,6 +18,8 @@ export interface ApprovalCard {
   server_id?: string | null;
   raw_tool_name?: string | null;
   mutation_scope?: string | null;
+  mcp_risk_class?: string | null;
+  mcp_network_scope?: string | null;
   cwd_relative?: string | null;
   classification?: string | null;
   execpolicy_family?: string | null;

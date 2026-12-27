@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { WorkbenchClient } from '../src/client.js';
-import type { WorkbenchRequestInit, WorkbenchTransport } from '../src/transport/types.js';
+import {
+  WorkbenchApiError,
+  type WorkbenchRequestInit,
+  type WorkbenchTransport,
+} from '../src/transport/types.js';
 
 interface RecordedCall {
   path: string;
@@ -90,5 +94,45 @@ describe('WorkbenchClient', () => {
     expect(calls[9]?.path).toBe(
       '/sessions/sess-1/output-artifacts/art-1?stream=stdout&offset_bytes=0&limit_bytes=4096&grep_pattern=ERR'
     );
+  });
+
+  it('serializes controlled MCP check and revoke operations with encoded path parameters and propagates 409/404/400 errors', async () => {
+    const { calls, transport } = createMockTransport();
+    const client = new WorkbenchClient(transport);
+
+    await client.checkMcpServer('github_remote');
+    await client.revokeMcpServerGrants('github_remote');
+    await client.revokeMcpToolGrant('github_remote', 'mcp.github_remote.create/issue');
+
+    expect(calls[0]).toEqual({
+      path: '/mcp/servers/github_remote/check',
+      init: { method: 'POST', body: {} },
+    });
+    expect(calls[1]).toEqual({
+      path: '/mcp/servers/github_remote/grants',
+      init: { method: 'DELETE' },
+    });
+    expect(calls[2]).toEqual({
+      path: '/mcp/servers/github_remote/grants/mcp.github_remote.create%2Fissue',
+      init: { method: 'DELETE' },
+    });
+
+    for (const [status, code] of [
+      [409, 'workbench.conflict'],
+      [404, 'workbench.not_found'],
+      [400, 'workbench.invalid_input'],
+    ] as const) {
+      const failingTransport: WorkbenchTransport = {
+        ...transport,
+        async fetchJson() {
+          throw new WorkbenchApiError(status, code, `failed with ${status}`, false);
+        },
+      };
+      const failingClient = new WorkbenchClient(failingTransport);
+      await expect(failingClient.checkMcpServer('github_remote')).rejects.toMatchObject({
+        status,
+        code,
+      });
+    }
   });
 });

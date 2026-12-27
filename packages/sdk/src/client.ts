@@ -10,6 +10,9 @@ import type {
   FileListResponse,
   FileSearchResponse,
   McpGrantListResponse,
+  McpRevokeServerGrantsResponse,
+  McpRevokeToolGrantResponse,
+  McpServerCheckResponse,
   McpServerListResponse,
   MemoryItemResponse,
   MemoryListResponse,
@@ -61,7 +64,7 @@ function withQuery(path: string, params: Record<string, string | number | boolea
 const enc = (value: string): string => encodeURIComponent(value);
 
 /**
- * Typed client covering all 42 distinct paths / 44 operations of `zen.workbench/v1`.
+ * Typed client covering all 45 distinct paths / 47 operations of `zen.workbench/v1`.
  */
 export class WorkbenchClient {
   readonly transport: WorkbenchTransport;
@@ -226,10 +229,33 @@ export class WorkbenchClient {
     );
   }
 
-  // --- MCP (2 ops) ---
+  // --- MCP (5 ops) ---
 
   listMcpServers(): Promise<McpServerListResponse> {
     return this.transport.fetchJson('/mcp/servers');
+  }
+
+  checkMcpServer(serverId: string): Promise<McpServerCheckResponse> {
+    return this.transport.fetchJson(`/mcp/servers/${enc(serverId)}/check`, {
+      method: 'POST',
+      body: {},
+    });
+  }
+
+  revokeMcpServerGrants(serverId: string): Promise<McpRevokeServerGrantsResponse> {
+    return this.transport.fetchJson(`/mcp/servers/${enc(serverId)}/grants`, {
+      method: 'DELETE',
+    });
+  }
+
+  revokeMcpToolGrant(
+    serverId: string,
+    normalizedToolName: string
+  ): Promise<McpRevokeToolGrantResponse> {
+    return this.transport.fetchJson(
+      `/mcp/servers/${enc(serverId)}/grants/${enc(normalizedToolName)}`,
+      { method: 'DELETE' }
+    );
   }
 
   listMcpGrants(serverId: string): Promise<McpGrantListResponse> {

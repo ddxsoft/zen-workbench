@@ -33,8 +33,8 @@ for (const [, item] of paths) {
   }
 }
 
-if (paths.length !== 42 || opCount !== 44) {
-  console.error(`Expected 42 paths / 44 operations, got ${paths.length} paths / ${opCount} operations`);
+if (paths.length !== 45 || opCount !== 47) {
+  console.error(`Expected 45 paths / 47 operations, got ${paths.length} paths / ${opCount} operations`);
   process.exit(1);
 }
 
@@ -59,7 +59,7 @@ const sha256 = (text) => createHash('sha256').update(normalizeLf(text), 'utf8').
 const localHash = sha256(raw);
 
 const siblingCandidates = [
-  resolve(rootDir, '../zen-agent/.worktrees/v0.33.0-workbench/docs/contracts/workbench-v1.openapi.json'),
+  resolve(rootDir, '../zen-agent/.worktrees/v0.34.0-remote-mcp-write/docs/contracts/workbench-v1.openapi.json'),
   resolve(rootDir, '../zen-agent/docs/contracts/workbench-v1.openapi.json'),
 ];
 
@@ -72,7 +72,7 @@ if (siblingPath) {
     );
     process.exit(1);
   }
-  console.log(`Contract OK: 42 paths / 44 operations, SHA-256 ${localHash.slice(0, 12)} matches ${siblingPath}`);
+  console.log(`Contract OK: 45 paths / 47 operations, SHA-256 ${localHash.slice(0, 12)} matches ${siblingPath}`);
 } else {
-  console.log(`Contract OK: 42 paths / 44 operations, SHA-256 ${localHash.slice(0, 12)} (no sibling zen-agent contract found)`);
+  console.log(`Contract OK: 45 paths / 47 operations, SHA-256 ${localHash.slice(0, 12)} (no sibling zen-agent contract found)`);
 }

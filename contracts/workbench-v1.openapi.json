@@ -562,13 +562,85 @@
       "get": {
         "operationId": "listMcpServers",
         "tags": ["mcp"],
-        "summary": "List MCP servers with grant_status and descriptor_hint_conflicts diagnostics",
+        "summary": "List MCP servers with grant_status, mutation_risk_class, network_scope, and descriptor_hint_conflicts diagnostics",
         "responses": {
           "200": {
             "description": "MCP server snapshots",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/McpServerListResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/mcp/servers/{server_id}/check": {
+      "post": {
+        "operationId": "checkMcpServer",
+        "tags": ["mcp"],
+        "summary": "Run operator check/probe and reconcile MCP mutation grants for one server",
+        "parameters": [
+          { "name": "server_id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": { "type": "object", "additionalProperties": false }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Redacted MCP server snapshot, check evidence, and reconciled grants",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/McpServerCheckResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/mcp/servers/{server_id}/grants": {
+      "delete": {
+        "operationId": "revokeMcpServerGrants",
+        "tags": ["mcp"],
+        "summary": "Atomically revoke all persisted MCP mutation grants for one server",
+        "parameters": [
+          { "name": "server_id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Server grants revoked",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/McpRevokeServerGrantsResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/mcp/servers/{server_id}/grants/{tool_name}": {
+      "delete": {
+        "operationId": "revokeMcpToolGrant",
+        "tags": ["mcp"],
+        "summary": "Revoke one persisted MCP mutation grant by normalized tool name",
+        "parameters": [
+          { "name": "server_id", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "tool_name", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Single tool grant revoked",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/McpRevokeToolGrantResponse" }
               }
             }
           },
@@ -1099,6 +1171,8 @@
               "sse_events",
               "shell_async",
               "mcp_write",
+              "mcp_remote_write",
+              "mcp_controls",
               "provider_control",
               "workspace_files",
               "memories"
@@ -1112,6 +1186,8 @@
               "sse_events": { "type": "boolean" },
               "shell_async": { "type": "boolean" },
               "mcp_write": { "type": "boolean" },
+              "mcp_remote_write": { "type": "boolean" },
+              "mcp_controls": { "type": "boolean" },
               "provider_control": { "type": "boolean" },
               "workspace_files": { "type": "boolean" },
               "memories": { "type": "boolean" }
@@ -1229,6 +1305,8 @@
           "server_id": { "type": ["string", "null"] },
           "raw_tool_name": { "type": ["string", "null"] },
           "mutation_scope": { "type": ["string", "null"] },
+          "mcp_risk_class": { "type": ["string", "null"] },
+          "mcp_network_scope": { "type": ["string", "null"] },
           "cwd_relative": { "type": ["string", "null"] },
           "classification": { "type": ["string", "null"] },
           "allowed_scopes": { "type": "array", "items": { "type": "string" } },
@@ -1392,12 +1470,106 @@
           "state": { "$ref": "#/components/schemas/SessionSkillStateObject" }
         }
       },
+      "McpServerSnapshot": {
+        "type": "object",
+        "required": [
+          "server_id",
+          "display_name",
+          "enabled",
+          "transport",
+          "read_only",
+          "runtime_state",
+          "reason_code",
+          "active_mutation_grant_count",
+          "descriptor_hint_conflicts"
+        ],
+        "properties": {
+          "server_id": { "type": "string" },
+          "display_name": { "type": "string" },
+          "enabled": { "type": "boolean" },
+          "transport": { "type": "string" },
+          "read_only": { "type": "boolean" },
+          "runtime_state": { "type": "string" },
+          "reason_code": { "type": "string" },
+          "grant_status": {
+            "type": ["string", "null"],
+            "description": "One of ready, partial, missing, expired, stale_config_digest, blocked_edition, blocked_trust, not_applicable"
+          },
+          "active_mutation_grant_count": { "type": "integer" },
+          "mutation_risk_class": {
+            "type": ["string", "null"],
+            "enum": ["write_workspace", "write_external", "vcs_mutation", null]
+          },
+          "mutation_scope": { "type": ["string", "null"] },
+          "network_scope": { "type": ["string", "null"] },
+          "descriptor_hint_conflicts": { "type": "array", "items": { "type": "string" } },
+          "next_action": { "type": ["string", "null"] }
+        }
+      },
       "McpServerListResponse": {
         "type": "object",
         "required": ["schema_version", "items"],
         "properties": {
           "schema_version": { "type": "string", "const": "zen.workbench/v1" },
-          "items": { "type": "array", "items": { "type": "object" } }
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/McpServerSnapshot" } }
+        }
+      },
+      "McpServerCheckResponse": {
+        "type": "object",
+        "required": ["schema_version", "server", "check", "grants"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "server": { "$ref": "#/components/schemas/McpServerSnapshot" },
+          "check": {
+            "type": "object",
+            "required": [
+              "checked_at",
+              "runtime_state",
+              "reason_code",
+              "startup_result",
+              "active_mutation_grant_count",
+              "descriptor_hint_conflicts",
+              "tool_count",
+              "resource_count",
+              "message"
+            ],
+            "properties": {
+              "checked_at": { "type": "string" },
+              "runtime_state": { "type": "string" },
+              "reason_code": { "type": "string" },
+              "startup_result": { "type": "string" },
+              "transport_error_category": { "type": ["string", "null"] },
+              "grant_status": { "type": ["string", "null"] },
+              "active_mutation_grant_count": { "type": "integer" },
+              "mutation_scope": { "type": ["string", "null"] },
+              "descriptor_hint_conflicts": { "type": "array", "items": { "type": "string" } },
+              "tool_count": { "type": "integer" },
+              "resource_count": { "type": "integer" },
+              "message": { "type": "string" }
+            }
+          },
+          "grants": { "type": "array", "items": { "type": "object" } }
+        }
+      },
+      "McpRevokeServerGrantsResponse": {
+        "type": "object",
+        "required": ["schema_version", "server_id", "revoked_count", "server"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "server_id": { "type": "string" },
+          "revoked_count": { "type": "integer" },
+          "server": { "$ref": "#/components/schemas/McpServerSnapshot" }
+        }
+      },
+      "McpRevokeToolGrantResponse": {
+        "type": "object",
+        "required": ["schema_version", "server_id", "normalized_tool_name", "revoked", "server"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "server_id": { "type": "string" },
+          "normalized_tool_name": { "type": "string" },
+          "revoked": { "type": "boolean", "const": true },
+          "server": { "$ref": "#/components/schemas/McpServerSnapshot" }
         }
       },
       "McpGrantListResponse": {
