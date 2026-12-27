@@ -1,0 +1,1513 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Zen Agent Local Workbench API",
+    "version": "0.33.0",
+    "description": "Authoritative local personal-edition HTTP + SSE control plane contract for zen-agent (42 distinct paths / 44 operations). Requires loopback listener & peer, exact Host validation, Authorization: Bearer token (zero query tokens, zero cookies), and validated Origin.",
+    "x-schema-version": "zen.workbench/v1",
+    "x-error-schema-version": "zen.workbench.error/v1",
+    "x-events-schema-version": "zen.workbench.events/v1"
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:43123",
+      "description": "Local loopback zen-personal workbench listener (port is dynamically bound or configured)"
+    }
+  ],
+  "security": [
+    {
+      "BearerAuth": []
+    }
+  ],
+  "paths": {
+    "/api/workbench/v1/capabilities": {
+      "get": {
+        "operationId": "getCapabilities",
+        "tags": ["sessions"],
+        "summary": "Return personal-edition workbench capabilities and feature flags",
+        "responses": {
+          "200": {
+            "description": "Capabilities snapshot",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/CapabilitiesResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/sessions": {
+      "get": {
+        "operationId": "listSessions",
+        "tags": ["sessions"],
+        "summary": "List local workbench sessions",
+        "parameters": [
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100 } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Session summaries",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SessionListResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      },
+      "post": {
+        "operationId": "createSession",
+        "tags": ["sessions"],
+        "summary": "Create a new workbench session",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CreateSessionRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created session",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SessionSummary" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/sessions/{id}": {
+      "get": {
+        "operationId": "getSession",
+        "tags": ["sessions"],
+        "summary": "Get detailed session state",
+        "parameters": [{ "$ref": "#/components/parameters/SessionId" }],
+        "responses": {
+          "200": {
+            "description": "Session details",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SessionSummary" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/sessions/{id}/transcript": {
+      "get": {
+        "operationId": "getSessionTranscript",
+        "tags": ["sessions"],
+        "summary": "Read paginated session transcript messages",
+        "parameters": [
+          { "$ref": "#/components/parameters/SessionId" },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 500 } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Transcript items",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/TranscriptResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/sessions/{id}/turns": {
+      "post": {
+        "operationId": "submitTurn",
+        "tags": ["sessions"],
+        "summary": "Submit an asynchronous prompt turn to a session",
+        "parameters": [{ "$ref": "#/components/parameters/SessionId" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/SubmitTurnRequest" }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Turn accepted",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SubmitTurnResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/sessions/{id}/turns/{turn_id}/cancel": {
+      "post": {
+        "operationId": "cancelTurn",
+        "tags": ["sessions"],
+        "summary": "Cancel an active turn",
+        "parameters": [
+          { "$ref": "#/components/parameters/SessionId" },
+          { "name": "turn_id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/CancelTurnRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Turn cancellation outcome",
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/sessions/{id}/interrupt": {
+      "post": {
+        "operationId": "interruptSession",
+        "tags": ["sessions"],
+        "summary": "Interrupt active execution in a session",
+        "parameters": [{ "$ref": "#/components/parameters/SessionId" }],
+        "responses": {
+          "200": {
+            "description": "Interrupt outcome",
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/sessions/{id}/plan-mode": {
+      "put": {
+        "operationId": "setPlanMode",
+        "tags": ["sessions"],
+        "summary": "Enable or disable Plan Mode for a session",
+        "parameters": [{ "$ref": "#/components/parameters/SessionId" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["enabled"],
+                "additionalProperties": false,
+                "properties": { "enabled": { "type": "boolean" } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated plan mode state",
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/sessions/{id}/events": {
+      "get": {
+        "operationId": "streamSessionEvents",
+        "tags": ["events"],
+        "summary": "Stream resumable SSE runtime events for a session (supports Last-Event-ID)",
+        "parameters": [
+          { "$ref": "#/components/parameters/SessionId" },
+          { "name": "after_sequence_no", "in": "query", "schema": { "type": "integer", "minimum": 0 } },
+          { "name": "replay_limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 512 } },
+          { "name": "Last-Event-ID", "in": "header", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "text/event-stream emitting WorkbenchEventEnvelope JSON frames",
+            "content": {
+              "text/event-stream": {
+                "schema": { "$ref": "#/components/schemas/WorkbenchEventEnvelope" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/sessions/{id}/approvals": {
+      "get": {
+        "operationId": "listSessionApprovals",
+        "tags": ["approvals"],
+        "summary": "List pending or all approval requests for a session",
+        "parameters": [
+          { "$ref": "#/components/parameters/SessionId" },
+          { "name": "state", "in": "query", "schema": { "type": "string", "enum": ["pending", "all"] } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Approval cards",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ApprovalListResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/approvals/{approval_id}": {
+      "get": {
+        "operationId": "getApproval",
+        "tags": ["approvals"],
+        "summary": "Get a single approval request card",
+        "parameters": [
+          { "name": "approval_id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Approval card",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ApprovalCard" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/approvals/remembered": {
+      "get": {
+        "operationId": "listRememberedApprovals",
+        "tags": ["approvals"],
+        "summary": "List remembered approval decisions",
+        "responses": {
+          "200": {
+            "description": "Remembered approvals",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RememberedApprovalListResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/approvals/remembered/{id}": {
+      "delete": {
+        "operationId": "revokeRememberedApproval",
+        "tags": ["approvals"],
+        "summary": "Revoke a remembered approval decision",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revoked confirmation",
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/approvals/{approval_id}/respond": {
+      "post": {
+        "operationId": "respondApproval",
+        "tags": ["approvals"],
+        "summary": "Approve or deny a pending approval request with optimistic lock",
+        "parameters": [
+          { "name": "approval_id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RespondApprovalRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Approval decision outcome",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RespondApprovalResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/sessions/{id}/interaction": {
+      "get": {
+        "operationId": "getPendingInteraction",
+        "tags": ["approvals"],
+        "summary": "Get pending Question or PlanReview interaction for a session",
+        "parameters": [{ "$ref": "#/components/parameters/SessionId" }],
+        "responses": {
+          "200": {
+            "description": "Pending interaction or null",
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/sessions/{id}/interaction/{interaction_id}/resolve": {
+      "post": {
+        "operationId": "resolveInteraction",
+        "tags": ["approvals"],
+        "summary": "Resolve a pending Question or PlanReview interaction",
+        "parameters": [
+          { "$ref": "#/components/parameters/SessionId" },
+          { "name": "interaction_id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ResolveInteractionRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Interaction resolved",
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/skills/catalog": {
+      "get": {
+        "operationId": "listSkillCatalog",
+        "tags": ["skills"],
+        "summary": "List discoverable skills in the workspace catalog",
+        "parameters": [
+          { "name": "refresh", "in": "query", "schema": { "type": "boolean" } },
+          { "name": "workspace_id", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Skill catalog entries",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SkillCatalogResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/sessions/{id}/skills": {
+      "get": {
+        "operationId": "listSessionSkills",
+        "tags": ["skills"],
+        "summary": "Get attached skills, pending proposals, revision, and active_stage for a session",
+        "parameters": [
+          { "$ref": "#/components/parameters/SessionId" },
+          { "name": "refresh", "in": "query", "schema": { "type": "boolean" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Session skill state",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SessionSkillStateResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/sessions/{id}/skills/prepare": {
+      "post": {
+        "operationId": "prepareSessionSkill",
+        "tags": ["skills"],
+        "summary": "Step 1 of 2-step skill attach: prepare proposal for review",
+        "parameters": [{ "$ref": "#/components/parameters/SessionId" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["skill_name"],
+                "additionalProperties": false,
+                "properties": { "skill_name": { "type": "string" } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Prepared skill proposal",
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/sessions/{id}/skills/confirm": {
+      "post": {
+        "operationId": "confirmSessionSkill",
+        "tags": ["skills"],
+        "summary": "Step 2 of 2-step skill attach: confirm proposal with expected_revision",
+        "parameters": [{ "$ref": "#/components/parameters/SessionId" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["skill_name", "proposal_id", "expected_revision"],
+                "additionalProperties": false,
+                "properties": {
+                  "skill_name": { "type": "string" },
+                  "proposal_id": { "type": "string" },
+                  "expected_revision": { "type": "integer", "minimum": 0 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Confirmed skill outcome with updated session skill state",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SessionSkillMutationResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/sessions/{id}/skills/stage": {
+      "put": {
+        "operationId": "setSessionSkillStage",
+        "tags": ["skills"],
+        "summary": "Switch or clear active skill stage for a session",
+        "parameters": [{ "$ref": "#/components/parameters/SessionId" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["stage", "expected_revision"],
+                "additionalProperties": false,
+                "properties": {
+                  "stage": { "type": ["string", "null"] },
+                  "expected_revision": { "type": "integer", "minimum": 0 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Confirmed skill outcome with updated session skill state",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SessionSkillMutationResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/sessions/{id}/skills/{skill_name}": {
+      "delete": {
+        "operationId": "detachSessionSkill",
+        "tags": ["skills"],
+        "summary": "Detach an attached skill from a session",
+        "parameters": [
+          { "$ref": "#/components/parameters/SessionId" },
+          { "name": "skill_name", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "expected_revision", "in": "query", "required": true, "schema": { "type": "integer", "minimum": 0 } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Confirmed skill outcome with updated session skill state",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SessionSkillMutationResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/mcp/servers": {
+      "get": {
+        "operationId": "listMcpServers",
+        "tags": ["mcp"],
+        "summary": "List MCP servers with grant_status and descriptor_hint_conflicts diagnostics",
+        "responses": {
+          "200": {
+            "description": "MCP server snapshots",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/McpServerListResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/mcp/grants": {
+      "get": {
+        "operationId": "listMcpGrants",
+        "tags": ["mcp"],
+        "summary": "List per-server MCP tool grants",
+        "parameters": [
+          { "name": "server_id", "in": "query", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "MCP tool grants",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/McpGrantListResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/programs": {
+      "get": {
+        "operationId": "listPrograms",
+        "tags": ["ops"],
+        "summary": "List registered fixed managed programs and validation diagnostics",
+        "responses": {
+          "200": {
+            "description": "Registered programs",
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/programs/runs": {
+      "get": {
+        "operationId": "listProgramRuns",
+        "tags": ["ops"],
+        "summary": "List managed program runs from the durable ledger",
+        "parameters": [
+          { "name": "session_id", "in": "query", "schema": { "type": "string" } },
+          { "name": "program_id", "in": "query", "schema": { "type": "string" } },
+          { "name": "intent_id", "in": "query", "schema": { "type": "string" } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100 } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Managed program runs",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ProgramRunListResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/sessions/{id}/shell-runs": {
+      "get": {
+        "operationId": "listShellRuns",
+        "tags": ["ops"],
+        "summary": "List async shell runs for a session",
+        "parameters": [{ "$ref": "#/components/parameters/SessionId" }],
+        "responses": {
+          "200": {
+            "description": "Shell run summaries",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ShellRunListResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/sessions/{id}/shell-runs/{handle_id}/cancel": {
+      "post": {
+        "operationId": "cancelShellRun",
+        "tags": ["ops"],
+        "summary": "Cancel a running async shell handle",
+        "parameters": [
+          { "$ref": "#/components/parameters/SessionId" },
+          { "name": "handle_id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": { "wait_secs": { "type": "integer", "minimum": 0 } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Shell cancel outcome",
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/sessions/{id}/output-artifacts/{artifact_id}": {
+      "get": {
+        "operationId": "readOutputArtifact",
+        "tags": ["ops"],
+        "summary": "Read a paginated slice of an offloaded output artifact",
+        "parameters": [
+          { "$ref": "#/components/parameters/SessionId" },
+          { "name": "artifact_id", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "stream", "in": "query", "schema": { "type": "string", "enum": ["stdout", "stderr"] } },
+          { "name": "offset_bytes", "in": "query", "schema": { "type": "integer", "minimum": 0 } },
+          { "name": "limit_bytes", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 32768 } },
+          { "name": "grep_pattern", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Untrusted output artifact slice",
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/ops/metrics": {
+      "get": {
+        "operationId": "getOpsMetrics",
+        "tags": ["ops"],
+        "summary": "Get read-only zen.ops.metrics/v1 unit-economics telemetry report",
+        "parameters": [
+          { "name": "workspace_id", "in": "query", "schema": { "type": "string" } },
+          { "name": "session_id", "in": "query", "schema": { "type": "string" } },
+          { "name": "intent_id", "in": "query", "schema": { "type": "string" } },
+          { "name": "since", "in": "query", "schema": { "type": "string" } },
+          { "name": "until", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "zen.ops.metrics/v1 report",
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/ops/execpolicy": {
+      "get": {
+        "operationId": "getOpsExecpolicy",
+        "tags": ["ops"],
+        "summary": "Inspect effective read-only shell execpolicy families and digest",
+        "responses": {
+          "200": {
+            "description": "Execpolicy summary",
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/provider/status": {
+      "get": {
+        "operationId": "getProviderStatus",
+        "tags": ["provider"],
+        "summary": "Get active provider, model, profile, and redacted base URL",
+        "responses": {
+          "200": {
+            "description": "Provider status",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ProviderStatusResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/provider/models": {
+      "get": {
+        "operationId": "listProviderModels",
+        "tags": ["provider"],
+        "summary": "List configured models for the active provider",
+        "responses": {
+          "200": {
+            "description": "Provider models",
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/provider/model": {
+      "put": {
+        "operationId": "switchProviderModel",
+        "tags": ["provider"],
+        "summary": "Hot-switch active model",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["model"],
+                "additionalProperties": false,
+                "properties": { "model": { "type": "string" } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Switched model outcome",
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/provider/profiles": {
+      "get": {
+        "operationId": "listProviderProfiles",
+        "tags": ["provider"],
+        "summary": "List configured provider profiles",
+        "responses": {
+          "200": {
+            "description": "Provider profiles",
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/provider/profile": {
+      "put": {
+        "operationId": "switchProviderProfile",
+        "tags": ["provider"],
+        "summary": "Hot-switch active provider profile",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["profile_name"],
+                "additionalProperties": false,
+                "properties": { "profile_name": { "type": "string" } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Switched provider profile outcome",
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/sessions/{id}/files": {
+      "get": {
+        "operationId": "listSessionFiles",
+        "tags": ["files"],
+        "summary": "List deterministic bounded readonly workspace directory entries",
+        "parameters": [
+          { "$ref": "#/components/parameters/SessionId" },
+          { "name": "path", "in": "query", "schema": { "type": "string" } },
+          { "name": "depth", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 4 } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 500 } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Directory entries",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/FileListResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/sessions/{id}/files/content": {
+      "get": {
+        "operationId": "readSessionFileContent",
+        "tags": ["files"],
+        "summary": "Read a bounded UTF-8/binary-probed slice of a workspace file",
+        "parameters": [
+          { "$ref": "#/components/parameters/SessionId" },
+          { "name": "path", "in": "query", "required": true, "schema": { "type": "string" } },
+          { "name": "offset_bytes", "in": "query", "schema": { "type": "integer", "minimum": 0 } },
+          { "name": "limit_bytes", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 65536 } }
+        ],
+        "responses": {
+          "200": {
+            "description": "File slice",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/FileContentResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/sessions/{id}/files/search": {
+      "get": {
+        "operationId": "searchSessionFiles",
+        "tags": ["files"],
+        "summary": "Run bounded literal keyword search across readonly workspace files",
+        "parameters": [
+          { "$ref": "#/components/parameters/SessionId" },
+          { "name": "q", "in": "query", "required": true, "schema": { "type": "string" } },
+          { "name": "path", "in": "query", "schema": { "type": "string" } },
+          { "name": "case_sensitive", "in": "query", "schema": { "type": "boolean" } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100 } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Literal search matches",
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/memories": {
+      "get": {
+        "operationId": "listMemories",
+        "tags": ["memories"],
+        "summary": "List scoped memories with optional external_scope filter",
+        "parameters": [
+          { "name": "workspace_id", "in": "query", "schema": { "type": "string" } },
+          { "name": "session_id", "in": "query", "schema": { "type": "string" } },
+          { "name": "scope", "in": "query", "schema": { "type": "string" } },
+          { "name": "external_scope", "in": "query", "schema": { "type": "string" } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 200 } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Memory items",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/MemoryListResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      },
+      "post": {
+        "operationId": "rememberMemory",
+        "tags": ["memories"],
+        "summary": "Create a new scoped memory item",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RememberMemoryRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created memory item",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/MemoryItemResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/memories/recall": {
+      "post": {
+        "operationId": "recallMemories",
+        "tags": ["memories"],
+        "summary": "On-demand memory recall with external_scope and authority_level metadata",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RecallMemoriesRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Recalled memory matches",
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/memories/{memory_id}": {
+      "delete": {
+        "operationId": "deleteMemory",
+        "tags": ["memories"],
+        "summary": "FK-safe delete of a memory item",
+        "parameters": [
+          { "name": "memory_id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deletion confirmation",
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "64-hex local bootstrap token from <profile>/runtime/workbench.json"
+      }
+    },
+    "parameters": {
+      "SessionId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "string", "format": "uuid" }
+      }
+    },
+    "responses": {
+      "WorkbenchError": {
+        "description": "Canonical zen.workbench.error/v1 error envelope",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/WorkbenchErrorEnvelope" }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "WorkbenchErrorEnvelope": {
+        "type": "object",
+        "required": ["schema_version", "error", "message", "retryable"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench.error/v1" },
+          "error": { "type": "string" },
+          "message": { "type": "string" },
+          "retryable": { "type": "boolean" }
+        }
+      },
+      "StopDirectiveCategory": {
+        "type": "string",
+        "enum": [
+          "outcome_unknown",
+          "approval_required",
+          "version_conflict",
+          "write_ambiguous",
+          "unresolved_operation",
+          "blocker_stop"
+        ]
+      },
+      "StopDirective": {
+        "type": "object",
+        "required": ["category", "reason", "allowed_next_action"],
+        "properties": {
+          "category": { "$ref": "#/components/schemas/StopDirectiveCategory" },
+          "reason": { "type": "string" },
+          "allowed_next_action": { "type": "string" },
+          "recovery_of": { "type": ["string", "null"] }
+        }
+      },
+      "WakeupDisposition": {
+        "type": "string",
+        "enum": ["notified", "auto_resumed", "suppressed"]
+      },
+      "WorkbenchEventEnvelope": {
+        "type": "object",
+        "required": ["schema_version", "session_id", "sequence_no", "event_type", "payload", "recorded_at"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench.events/v1" },
+          "session_id": { "type": "string" },
+          "sequence_no": { "type": "integer", "minimum": 1 },
+          "event_type": { "type": "string" },
+          "payload": {
+            "type": "object",
+            "properties": {
+              "stop_directive": { "$ref": "#/components/schemas/StopDirective" },
+              "wakeup_disposition": { "$ref": "#/components/schemas/WakeupDisposition" }
+            }
+          },
+          "recorded_at": { "type": "string" }
+        }
+      },
+      "CapabilitiesResponse": {
+        "type": "object",
+        "required": ["schema_version", "edition", "workspace_id", "listen_address", "features", "max_sse_connections"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "edition": { "type": "string", "const": "personal" },
+          "workspace_id": { "type": "string" },
+          "listen_address": { "type": "string" },
+          "max_sse_connections": { "type": "integer" },
+          "features": {
+            "type": "object",
+            "required": [
+              "fixed_program",
+              "execpolicy",
+              "output_artifacts",
+              "skill_stages",
+              "plan_mode",
+              "sse_events",
+              "shell_async",
+              "mcp_write",
+              "provider_control",
+              "workspace_files",
+              "memories"
+            ],
+            "properties": {
+              "fixed_program": { "type": "boolean" },
+              "execpolicy": { "type": "boolean" },
+              "output_artifacts": { "type": "boolean" },
+              "skill_stages": { "type": "boolean" },
+              "plan_mode": { "type": "boolean" },
+              "sse_events": { "type": "boolean" },
+              "shell_async": { "type": "boolean" },
+              "mcp_write": { "type": "boolean" },
+              "provider_control": { "type": "boolean" },
+              "workspace_files": { "type": "boolean" },
+              "memories": { "type": "boolean" }
+            }
+          }
+        }
+      },
+      "CreateSessionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": { "type": ["string", "null"] },
+          "workspace_id": { "type": ["string", "null"] }
+        }
+      },
+      "SessionListItem": {
+        "type": "object",
+        "required": ["session_id"],
+        "properties": {
+          "session_id": { "type": "string" },
+          "title": { "type": ["string", "null"] },
+          "workspace_id": { "type": "string" },
+          "lifecycle_state": { "type": "string" },
+          "active_stage": { "type": ["string", "null"] },
+          "plan_mode": { "type": "boolean" },
+          "runtime_event_count": { "type": "integer" },
+          "last_event_type": { "type": ["string", "null"] },
+          "latest_task_lifecycle_state": { "type": ["string", "null"] },
+          "latest_approval_request_id": { "type": ["string", "null"] },
+          "latest_approval_request_state": { "type": ["string", "null"] }
+        }
+      },
+      "SessionSummary": {
+        "type": "object",
+        "required": ["schema_version", "session_id"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "session_id": { "type": "string" },
+          "title": { "type": ["string", "null"] },
+          "workspace_id": { "type": "string" },
+          "lifecycle_state": { "type": "string" },
+          "active_stage": { "type": ["string", "null"] },
+          "plan_mode": { "type": "boolean" },
+          "runtime_event_count": { "type": "integer" },
+          "last_event_type": { "type": ["string", "null"] },
+          "latest_task_lifecycle_state": { "type": ["string", "null"] },
+          "latest_approval_request_id": { "type": ["string", "null"] },
+          "latest_approval_request_state": { "type": ["string", "null"] }
+        }
+      },
+      "SessionListResponse": {
+        "type": "object",
+        "required": ["schema_version", "items"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/SessionListItem" } }
+        }
+      },
+      "TranscriptResponse": {
+        "type": "object",
+        "required": ["schema_version", "session_id", "items", "runtime_event_count", "latest_sequence_no"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "session_id": { "type": "string" },
+          "runtime_event_count": { "type": "integer" },
+          "latest_sequence_no": { "type": "integer" },
+          "last_event_type": { "type": ["string", "null"] },
+          "items": { "type": "array", "items": { "type": "object" } }
+        }
+      },
+      "SubmitTurnRequest": {
+        "type": "object",
+        "required": ["prompt"],
+        "additionalProperties": false,
+        "properties": {
+          "prompt": { "type": "string" },
+          "turn_id": { "type": ["string", "null"] },
+          "skill_names": { "type": "array", "items": { "type": "string" } },
+          "interaction_capabilities": { "type": "array", "items": { "type": "string" } },
+          "subagent_preset": { "type": ["string", "null"] }
+        }
+      },
+      "SubmitTurnResponse": {
+        "type": "object",
+        "required": ["schema_version", "session_id", "turn_id", "status", "events_url"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "session_id": { "type": "string" },
+          "turn_id": { "type": "string" },
+          "status": { "type": "string" },
+          "events_url": { "type": "string" }
+        }
+      },
+      "CancelTurnRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": { "reason": { "type": ["string", "null"] } }
+      },
+      "ApprovalCard": {
+        "type": "object",
+        "required": ["schema_version", "approval_request_id", "session_id", "approval_state", "allowed_scopes", "risks", "updated_at"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "approval_request_id": { "type": "string" },
+          "task_id": { "type": "string" },
+          "session_id": { "type": "string" },
+          "turn_id": { "type": ["string", "null"] },
+          "tool_call_id": { "type": ["string", "null"] },
+          "approval_state": { "type": "string" },
+          "requested_action": { "type": "string" },
+          "reason": { "type": "string" },
+          "resolution_note": { "type": ["string", "null"] },
+          "command": { "type": ["string", "null"] },
+          "path": { "type": ["string", "null"] },
+          "server_id": { "type": ["string", "null"] },
+          "raw_tool_name": { "type": ["string", "null"] },
+          "mutation_scope": { "type": ["string", "null"] },
+          "cwd_relative": { "type": ["string", "null"] },
+          "classification": { "type": ["string", "null"] },
+          "allowed_scopes": { "type": "array", "items": { "type": "string" } },
+          "risks": { "type": "array", "items": { "type": "string" } },
+          "operator_explanation": { "type": ["string", "null"] },
+          "expires_at": { "type": ["string", "null"] },
+          "created_at": { "type": "string" },
+          "updated_at": { "type": "string" }
+        }
+      },
+      "ApprovalListResponse": {
+        "type": "object",
+        "required": ["schema_version", "items"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/ApprovalCard" } }
+        }
+      },
+      "RespondApprovalRequest": {
+        "type": "object",
+        "required": ["decision"],
+        "additionalProperties": false,
+        "properties": {
+          "decision": { "type": "string", "enum": ["approve", "deny"] },
+          "approval_scope": { "type": ["string", "null"], "enum": ["once", "session", "exact_rule", null] },
+          "note": { "type": ["string", "null"] },
+          "expected_updated_at": { "type": ["string", "null"] },
+          "remember_for_profile": { "type": ["boolean", "null"] },
+          "session_id": { "type": ["string", "null"] },
+          "turn_id": { "type": ["string", "null"] },
+          "tool_call_id": { "type": ["string", "null"] },
+          "request_id": { "type": ["string", "null"] }
+        }
+      },
+      "RespondApprovalResponse": {
+        "type": "object",
+        "required": ["schema_version", "approval_request_id", "approval_state", "task_id", "session_id"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "approval_request_id": { "type": "string" },
+          "approval_state": { "type": "string" },
+          "effective_scope": { "type": ["string", "null"] },
+          "task_id": { "type": "string" },
+          "task_lifecycle_state": { "type": ["string", "null"] },
+          "session_id": { "type": "string" },
+          "turn_id": { "type": ["string", "null"] },
+          "tool_call_id": { "type": ["string", "null"] },
+          "request_id": { "type": ["string", "null"] }
+        }
+      },
+      "RememberedApprovalListResponse": {
+        "type": "object",
+        "required": ["schema_version", "items"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "items": { "type": "array", "items": { "type": "object" } }
+        }
+      },
+      "InteractionDecision": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["kind", "option_id"],
+            "additionalProperties": false,
+            "properties": {
+              "kind": { "type": "string", "const": "choose_option" },
+              "option_id": { "type": "string" }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["kind", "text"],
+            "additionalProperties": false,
+            "properties": {
+              "kind": { "type": "string", "const": "answer_text" },
+              "text": { "type": "string" }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["kind", "plan_id", "plan_revision", "digest"],
+            "additionalProperties": false,
+            "properties": {
+              "kind": { "type": "string", "const": "approve_plan" },
+              "plan_id": { "type": "string" },
+              "plan_revision": { "type": "integer", "minimum": 0 },
+              "digest": { "type": "string" }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["kind", "plan_id", "plan_revision", "digest", "feedback"],
+            "additionalProperties": false,
+            "properties": {
+              "kind": { "type": "string", "const": "return_plan" },
+              "plan_id": { "type": "string" },
+              "plan_revision": { "type": "integer", "minimum": 0 },
+              "digest": { "type": "string" },
+              "feedback": { "type": "string" }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["kind"],
+            "additionalProperties": false,
+            "properties": {
+              "kind": { "type": "string", "const": "cancel_interaction" }
+            }
+          }
+        ]
+      },
+      "ResolveInteractionRequest": {
+        "type": "object",
+        "required": ["revision", "decision"],
+        "additionalProperties": false,
+        "properties": {
+          "revision": { "type": "integer", "minimum": 0 },
+          "decision": { "$ref": "#/components/schemas/InteractionDecision" }
+        }
+      },
+      "SkillCatalogResponse": {
+        "type": "object",
+        "required": ["schema_version", "workspace_id", "items"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "workspace_id": { "type": "string" },
+          "items": { "type": "array", "items": { "type": "object" } }
+        }
+      },
+      "SessionSkillStateObject": {
+        "type": "object",
+        "required": ["session_id", "revision", "active", "pending"],
+        "properties": {
+          "session_id": { "type": "string" },
+          "revision": { "type": "integer" },
+          "active_stage": { "type": ["string", "null"] },
+          "active": { "type": "array", "items": { "type": "object" } },
+          "pending": { "type": "array", "items": { "type": "object" } },
+          "updated_at_unix_secs": { "type": "integer" }
+        }
+      },
+      "SessionSkillStateResponse": {
+        "type": "object",
+        "required": ["schema_version", "session_id", "revision", "active", "pending"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "session_id": { "type": "string" },
+          "revision": { "type": "integer" },
+          "active_stage": { "type": ["string", "null"] },
+          "active": { "type": "array", "items": { "type": "object" } },
+          "pending": { "type": "array", "items": { "type": "object" } },
+          "updated_at_unix_secs": { "type": "integer" }
+        }
+      },
+      "SessionSkillMutationResponse": {
+        "type": "object",
+        "required": ["schema_version", "session_id", "state"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "session_id": { "type": "string" },
+          "state": { "$ref": "#/components/schemas/SessionSkillStateObject" }
+        }
+      },
+      "McpServerListResponse": {
+        "type": "object",
+        "required": ["schema_version", "items"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "items": { "type": "array", "items": { "type": "object" } }
+        }
+      },
+      "McpGrantListResponse": {
+        "type": "object",
+        "required": ["schema_version", "server_id", "items"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "server_id": { "type": "string" },
+          "items": { "type": "array", "items": { "type": "object" } }
+        }
+      },
+      "ProgramRunListResponse": {
+        "type": "object",
+        "required": ["schema_version", "items"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "items": { "type": "array", "items": { "type": "object" } }
+        }
+      },
+      "ShellRunListResponse": {
+        "type": "object",
+        "required": ["schema_version", "session_id", "active", "recent_completed"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "session_id": { "type": "string" },
+          "active": { "type": "array", "items": { "type": "object" } },
+          "recent_completed": { "type": "array", "items": { "type": "object" } }
+        }
+      },
+      "ProviderStatusResponse": {
+        "type": "object",
+        "required": ["schema_version", "status"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "status": { "type": "object" }
+        }
+      },
+      "FileListResponse": {
+        "type": "object",
+        "required": ["schema_version", "session_id", "root_path", "entries", "truncated"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "session_id": { "type": "string" },
+          "root_path": { "type": "string" },
+          "entries": { "type": "array", "items": { "type": "object" } },
+          "truncated": { "type": "boolean" }
+        }
+      },
+      "FileContentResponse": {
+        "type": "object",
+        "required": ["schema_version", "session_id", "path", "binary", "total_bytes", "offset_bytes", "next_offset_bytes", "eof", "content_trust"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "session_id": { "type": "string" },
+          "path": { "type": "string" },
+          "binary": { "type": "boolean" },
+          "total_bytes": { "type": "integer" },
+          "offset_bytes": { "type": "integer" },
+          "next_offset_bytes": { "type": "integer" },
+          "eof": { "type": "boolean" },
+          "content": { "type": ["string", "null"] },
+          "content_trust": { "type": "string" }
+        }
+      },
+      "MemoryListResponse": {
+        "type": "object",
+        "required": ["schema_version", "items", "truncated"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "items": { "type": "array", "items": { "type": "object" } },
+          "truncated": { "type": "boolean" }
+        }
+      },
+      "RememberMemoryRequest": {
+        "type": "object",
+        "required": ["scope", "title", "content"],
+        "additionalProperties": false,
+        "properties": {
+          "scope": { "type": "string" },
+          "workspace_id": { "type": ["string", "null"] },
+          "session_id": { "type": ["string", "null"] },
+          "title": { "type": "string" },
+          "content": { "type": "string" },
+          "authority_level": { "type": ["string", "null"] },
+          "external_scope": { "type": ["string", "null"] }
+        }
+      },
+      "MemoryItemResponse": {
+        "type": "object",
+        "required": ["schema_version", "item"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "item": { "type": "object" }
+        }
+      },
+      "RecallMemoriesRequest": {
+        "type": "object",
+        "required": ["query_text"],
+        "additionalProperties": false,
+        "properties": {
+          "query_text": { "type": "string" },
+          "workspace_id": { "type": ["string", "null"] },
+          "session_id": { "type": ["string", "null"] },
+          "scopes": { "type": ["array", "null"], "items": { "type": "string" } },
+          "external_scope": { "type": ["string", "null"] },
+          "limit": { "type": ["integer", "null"], "minimum": 1, "maximum": 20 },
+          "min_score": { "type": ["integer", "null"] },
+          "char_budget": { "type": ["integer", "null"], "minimum": 1, "maximum": 8192 }
+        }
+      }
+    }
+  }
+}
