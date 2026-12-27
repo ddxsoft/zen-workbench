@@ -32,7 +32,7 @@ const remoteGrant: McpToolGrantItem = {
   risk_class: 'write_external',
   workspace_scope: null,
   network_scope: 'https://mcp.github.example',
-  approval_mode: 'once',
+  approval_mode: 'single_use',
   policy_revision: 'v0.34.0-mcp-remote-write',
   expires_at: '2026-12-28T00:00:00Z',
   config_digest: 'sha256:abc',
@@ -189,5 +189,67 @@ describe('McpPanel controlled operations', () => {
         'mcp.github_remote.create_issue'
       );
     });
+  });
+
+  it('clears stale grants and ignores out-of-order responses when switching servers quickly', async () => {
+    let resolveA!: (val: { schema_version: 'zen.workbench/v1'; server_id: string; items: McpToolGrantItem[] }) => void;
+    let resolveB!: (val: { schema_version: 'zen.workbench/v1'; server_id: string; items: McpToolGrantItem[] }) => void;
+
+    const listMcpGrants = vi.fn((serverId: string) => {
+      if (serverId === 'srv_a') {
+        return new Promise((resolve) => {
+          resolveA = resolve;
+        });
+      }
+      return new Promise((resolve) => {
+        resolveB = resolve;
+      });
+    });
+
+    const mockClient = {
+      listMcpServers: vi.fn().mockResolvedValue({
+        schema_version: 'zen.workbench/v1',
+        items: [
+          { ...remoteServer, server_id: 'srv_a', display_name: 'Server A' },
+          { ...remoteServer, server_id: 'srv_b', display_name: 'Server B' },
+        ],
+      }),
+      listMcpGrants,
+    } as unknown as WorkbenchClient;
+
+    useWorkbenchStore.setState({
+      client: mockClient,
+      capabilities,
+      reportError: vi.fn(),
+    });
+
+    render(<McpPanel />);
+    await waitFor(() => {
+      expect(screen.getByText('Server A')).toBeTruthy();
+      expect(screen.getByText('Server B')).toBeTruthy();
+    });
+
+    const inspectButtons = screen.getAllByRole('button', { name: /Inspect Grants/i });
+    fireEvent.click(inspectButtons[0]!);
+    fireEvent.click(inspectButtons[1]!);
+
+    // Resolve B first, then stale A arrives later
+    resolveB({
+      schema_version: 'zen.workbench/v1',
+      server_id: 'srv_b',
+      items: [{ ...remoteGrant, normalized_tool_name: 'mcp.srv_b.tool_b' }],
+    });
+    await waitFor(() => {
+      expect(screen.getByText('mcp.srv_b.tool_b')).toBeTruthy();
+    });
+
+    resolveA({
+      schema_version: 'zen.workbench/v1',
+      server_id: 'srv_a',
+      items: [{ ...remoteGrant, normalized_tool_name: 'mcp.srv_a.tool_a' }],
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByText('mcp.srv_b.tool_b')).toBeTruthy();
+    expect(screen.queryByText('mcp.srv_a.tool_a')).toBeNull();
   });
 });

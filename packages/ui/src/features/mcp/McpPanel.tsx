@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Globe, Plug, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import {
   WorkbenchApiError,
@@ -16,9 +16,11 @@ export function McpPanel() {
   const [servers, setServers] = useState<McpServerSnapshot[]>([]);
   const [selectedServerId, setSelectedServerId] = useState<string | null>(null);
   const [grants, setGrants] = useState<McpToolGrantItem[]>([]);
-  const [checkingServerId, setCheckingServerId] = useState<string | null>(null);
+  const [loadingGrants, setLoadingGrants] = useState(false);
+  const [checkingServerIds, setCheckingServerIds] = useState<Record<string, boolean>>({});
   const [confirmRevokeAllId, setConfirmRevokeAllId] = useState<string | null>(null);
   const [revokingKey, setRevokingKey] = useState<string | null>(null);
+  const grantsRequestIdRef = useRef(0);
   const [statusBanner, setStatusBanner] = useState<{
     kind: 'info' | 'warning';
     text: string;
@@ -54,23 +56,34 @@ export function McpPanel() {
 
   const loadGrants = async (serverId: string) => {
     if (!client) return;
+    const reqId = ++grantsRequestIdRef.current;
     setSelectedServerId(serverId);
+    setGrants([]);
+    setLoadingGrants(true);
     try {
       const res = await client.listMcpGrants(serverId);
+      if (grantsRequestIdRef.current !== reqId) return;
       setGrants(res.items);
     } catch (err) {
+      if (grantsRequestIdRef.current !== reqId) return;
       reportError(err, 'Failed to load MCP grants');
+    } finally {
+      if (grantsRequestIdRef.current === reqId) {
+        setLoadingGrants(false);
+      }
     }
   };
 
   const handleCheckServer = async (serverId: string) => {
     if (!client) return;
-    setCheckingServerId(serverId);
+    setCheckingServerIds((prev) => ({ ...prev, [serverId]: true }));
     setStatusBanner(null);
     try {
       const res = await client.checkMcpServer(serverId);
       setLastCheck({ serverId, summary: res.check });
+      grantsRequestIdRef.current += 1;
       setSelectedServerId(serverId);
+      setLoadingGrants(false);
       setGrants(res.grants);
       setServers((prev) =>
         prev.some((s) => s.server_id === res.server.server_id)
@@ -91,7 +104,11 @@ export function McpPanel() {
         reportError(err, `Failed to check MCP server ${serverId}`);
       }
     } finally {
-      setCheckingServerId(null);
+      setCheckingServerIds((prev) => {
+        const next = { ...prev };
+        delete next[serverId];
+        return next;
+      });
     }
   };
 
@@ -219,7 +236,7 @@ export function McpPanel() {
           <p className="text-[11px] text-slate-400">No MCP servers configured.</p>
         )}
         {servers.map((srv) => {
-          const isChecking = checkingServerId === srv.server_id;
+          const isChecking = Boolean(checkingServerIds[srv.server_id]);
           const isRevokingAll = revokingKey === `all:${srv.server_id}`;
           const scopeTarget =
             srv.transport === 'stdio' ? srv.mutation_scope : srv.network_scope ?? srv.mutation_scope;
@@ -323,7 +340,10 @@ export function McpPanel() {
           <h3 className="font-semibold text-slate-700">
             Grants for <span className="font-mono">{selectedServerId}</span> ({grants.length})
           </h3>
-          {grants.length === 0 && (
+          {loadingGrants && (
+            <p className="text-[11px] text-slate-400">Loading grants...</p>
+          )}
+          {!loadingGrants && grants.length === 0 && (
             <p className="text-[11px] text-slate-400">No tool grants recorded for this server.</p>
           )}
           {grants.map((g, idx) => {
