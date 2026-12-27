@@ -53,6 +53,10 @@ export function ZenCopilotPanel({
   const stopEventStream = useWorkbenchStore((s) => s.stopEventStream);
   const sessions = useWorkbenchStore((s) => s.sessions);
   const activeSessionId = useWorkbenchStore((s) => s.activeSessionId);
+  const activeSession = useWorkbenchStore((s) => s.activeSession);
+  const missing = useWorkbenchStore((s) => s.sessionMissing);
+  const detach = useWorkbenchStore((s) => s.detachSession);
+  const streamReady = useWorkbenchStore((s) => !s.activeSessionId || s.sseStatus === 'connected');
   const selectSession = useWorkbenchStore((s) => s.selectSession);
   const pendingApprovals = useWorkbenchStore((s) => s.pendingApprovals);
   const pendingInteraction = useWorkbenchStore((s) => s.pendingInteraction);
@@ -72,13 +76,15 @@ export function ZenCopilotPanel({
     };
   }, [client, initialCredentials, embedded, scope, initClient, connectWithCredentials, stopEventStream]);
 
-  const canSubmit = !embedded || hostOptions.canSubmit !== false;
+  const interrupted = activeSession?.lifecycle_state === 'INTERRUPTED';
+  const available = !embedded || (connected && streamReady && !missing && !interrupted);
+  const canSubmit = available && (!embedded || hostOptions.canSubmit !== false);
   const layout = embedded
     ? 'flex h-full min-h-0 w-full flex-col'
     : 'mx-auto flex h-screen w-full max-w-[460px] min-w-[360px] flex-col border-x border-slate-200';
   const panelClass = `zen-workbench-root ${layout} bg-white text-slate-900 ${className}`.trim();
 
-  if (embedded && !connected) {
+  if (embedded && !connected && !activeSession) {
     return (
       <div data-testid="zen-copilot-panel" className={panelClass}>
         <div className="m-auto space-y-2 p-4 text-center text-sm">
@@ -95,7 +101,7 @@ export function ZenCopilotPanel({
     );
   }
 
-  if (!connected) {
+  if (!embedded && !connected) {
     return (
       <ConnectUnlockView
         defaultBaseUrl={defaultBaseUrl}
@@ -160,6 +166,20 @@ export function ZenCopilotPanel({
       )}
 
       {!embedded && <StagePillBar />}
+      {embedded && (missing || interrupted) && (
+        <div className="space-y-2 border-b p-3 text-xs">
+          <p role="status">{missing ? '原会话已失效。' : '会话已中断，历史记录仅供查看。'}</p>
+          <button type="button" className="rounded border px-2 py-1" onClick={detach}>解除绑定并开始新会话</button>
+        </div>
+      )}
+      {embedded && !connected && (
+        <div className="flex items-center justify-between gap-2 p-3 text-xs">
+          <p role="alert">{authNotice ?? '连接已断开。'}</p>
+          <button type="button" onClick={() => void connectWithCredentials(initialCredentials ?? client.transport.getCredentials())}>
+            Reconnect
+          </button>
+        </div>
+      )}
 
       {bannerError && (
         <div
@@ -180,7 +200,9 @@ export function ZenCopilotPanel({
       {(activeStopDirective || pendingApprovals.length > 0 || pendingInteraction?.interaction) && (
         <div className="space-y-2 border-b border-slate-200 bg-slate-50 px-3 py-2">
           {activeStopDirective && <StopDirectiveBanner directive={activeStopDirective} />}
-          <ApprovalQueue approvals={pendingApprovals} onceOnly={embedded} canApprove={canSubmit} />
+          <fieldset disabled={!available} className="m-0 min-w-0 border-0 p-0">
+            <ApprovalQueue approvals={pendingApprovals} onceOnly={embedded} canApprove={canSubmit && (hostOptions.canApprove ?? true)} />
+          </fieldset>
           {activeSessionId && pendingInteraction?.interaction && (
             <fieldset disabled={!canSubmit} className="m-0 min-w-0 border-0 p-0">
               <InteractionCard sessionId={activeSessionId} pending={pendingInteraction} />

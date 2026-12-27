@@ -34,8 +34,11 @@ export interface EmbeddedSessionOptions {
   onCursorReset?: (sessionId: string, lastSequenceNo: number) => void;
   onRuntimeEvent?: (event: WorkbenchSseEvent) => void;
   onTurnSettled?: (ctx: { sessionId: string; turnId?: string }) => void;
+  onTurnAccepted?: (turnId: string) => void;
+  onTurnRejected?: (turnId: string) => void;
   prepareTurn?: (prompt: string) => SubmitTurnRequest;
   canSubmit?: boolean;
+  canApprove?: (card: ApprovalCard) => boolean;
 }
 
 type EmbeddedHost = () => EmbeddedSessionOptions;
@@ -57,6 +60,8 @@ export interface WorkbenchStoreState {
   sessions: SessionListItem[];
   activeSessionId: string | null;
   activeSession: SessionSummary | null;
+  sessionMissing: boolean;
+  snapshotRequest: number;
   transcript: TranscriptItem[];
   streamState: SessionStreamState;
 
@@ -81,6 +86,7 @@ export interface WorkbenchStoreState {
 
   refreshCore: () => Promise<void>;
   selectSession: (sessionId: string, cursor?: number | 'snapshot') => Promise<void>;
+  detachSession: () => void;
   createSession: (title?: string) => Promise<SessionSummary | null>;
   refreshActiveSession: (resetCursor?: boolean) => Promise<void>;
   stopEventStream: () => void;
@@ -103,6 +109,8 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
   sessions: [],
   activeSessionId: null,
   activeSession: null,
+  sessionMissing: false,
+  snapshotRequest: 0,
   transcript: [],
   streamState: createInitialSessionStreamState(),
 
@@ -139,6 +147,11 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
   reportError(err, fallback = 'Workbench operation failed') {
     if (err instanceof WorkbenchApiError && err.status === 401) {
       get().handleUnauthorized(err.message);
+      return;
+    }
+    if (get().host && err instanceof WorkbenchApiError && err.status >= 500) {
+      get().stopEventStream();
+      set({ connected: false, authNotice: err.message });
       return;
     }
     set({ bannerError: err instanceof Error ? err.message : fallback });
@@ -276,6 +289,18 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
     }
   },
 
+  detachSession() {
+    const { host, sessionMissing, activeSession } = get();
+    if (!host || (!sessionMissing && activeSession?.lifecycle_state !== 'INTERRUPTED')) return;
+    get().stopEventStream();
+    set({
+      activeSessionId: null, activeSession: null, sessionMissing: false,
+      transcript: [], streamState: createInitialSessionStreamState(), pendingApprovals: [],
+      pendingInteraction: null, programRuns: [], sseStatus: 'idle', bannerError: null, authNotice: null,
+    });
+    host().onSessionChange?.(null);
+  },
+
   async selectSession(sessionId, cursor = 0) {
     get().stopEventStream();
     const { client, host } = get();
@@ -288,6 +313,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
       streamAbort: controller,
       activeSessionId: sessionId,
       activeSession: null,
+      sessionMissing: false,
       streamState: {
         ...createInitialSessionStreamState(),
         lastSequenceNo: cursor === 'snapshot' ? 0 : cursor,
@@ -300,7 +326,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
       sessionSkills: null,
     });
     await get().refreshActiveSession(cursor === 'snapshot');
-    if (signal.aborted || !get().connected) return;
+    if (signal.aborted || !get().connected || get().sessionMissing) return;
     if (host && !get().activeSession) {
       get().stopEventStream();
       set({ connected: false, authNotice: get().bannerError ?? 'Unable to restore session' });
@@ -313,7 +339,10 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
       initialSequenceNo: get().streamState.lastSequenceNo,
       signal,
       onStatusChange: (status) => {
-        if (!signal.aborted) set({ sseStatus: status });
+        if (signal.aborted || status === get().sseStatus) return;
+        set({ sseStatus: status });
+        if (host && status === 'reconnecting') set({ connected: false, authNotice: '正在恢复会话连接…' });
+        if (host && status === 'connected' && !get().connected) void get().refreshActiveSession();
       },
       onEvent: (event) => {
         if (signal.aborted || event.session_id !== sessionId) return;
@@ -325,6 +354,10 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
         const nextStream = reduceWorkbenchEvent(prev, event);
         if (nextStream === prev || (host && nextStream.lastSequenceNo <= prev.lastSequenceNo)) return;
         set({ streamState: nextStream });
+        if (host && event.event_type === 'TaskStateChanged' && typeof event.payload.to_state === 'string') {
+          const session = get().activeSession;
+          if (session) set({ activeSession: { ...session, latest_task_lifecycle_state: event.payload.to_state } });
+        }
         host?.().onRuntimeEvent?.(event);
         if (event.event_type === 'AssistantTurnCompleted' || event.event_type === 'TurnCompleted') {
           const turnId = event.payload.turn_id;
@@ -336,6 +369,8 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
             set({ streamState: { ...cur, events } });
           });
         } else if (
+          (host && (event.event_type === 'AssistantTurnFailed' ||
+            event.event_type === 'TurnCancelled' || event.event_type === 'SessionInterrupted')) ||
           event.event_type === 'ApprovalRequired' ||
           event.event_type === 'ApprovalRequested' ||
           event.event_type === 'ApprovalResolved' ||
@@ -354,9 +389,10 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
         if (signal.aborted) return;
         if (err.status === 401) {
           get().handleUnauthorized(err.message);
-        } else if (host && (err.status === 403 || err.status === 404)) {
-          get().stopEventStream();
-          set({ connected: false, authNotice: err.message });
+        } else if (host) {
+          if (err.status === 403 || err.status === 404) get().stopEventStream();
+          set({ connected: err.status === 404, sessionMissing: err.status === 404, authNotice: err.message,
+            sseStatus: signal.aborted ? 'closed' : 'reconnecting' });
         } else {
           set({ bannerError: `${err.code}: ${err.message}` });
         }
@@ -366,11 +402,16 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
 
   async refreshActiveSession(resetCursor = false) {
     const { client, activeSessionId: sessionId, streamAbort, host, capabilities } = get();
-    if (!client || !sessionId || !get().connected) return;
-    const isCurrent = () => get().streamAbort === streamAbort && get().activeSessionId === sessionId;
+    if (!client || !sessionId || (!get().connected && get().sseStatus !== 'connected')) return;
+    const snapshotRequest = get().snapshotRequest + 1;
+    set({ snapshotRequest });
+    const isCurrent = () => get().streamAbort === streamAbort && get().activeSessionId === sessionId &&
+      get().snapshotRequest === snapshotRequest;
+    let readingSession = true;
     try {
       // Check the binding before requesting any history on a host-managed connection.
       const session = await client.getSession(sessionId);
+      readingSession = false;
       if (!isCurrent()) return;
       if (host && (session.session_id !== sessionId || !session.workspace_id ||
           session.workspace_id !== capabilities?.workspace_id)) {
@@ -398,6 +439,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
       }
       set({
         activeSession: session,
+        ...(host && get().sseStatus === 'connected' && { connected: true, authNotice: null }),
         transcript: transcript.items,
         pendingApprovals: approvals.items,
         pendingInteraction: interaction,
@@ -408,7 +450,13 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
       });
       if (resetCursor) host?.().onCursorReset?.(sessionId, cursor);
     } catch (err) {
-      if (isCurrent()) get().reportError(err, 'Failed to load session');
+      if (!isCurrent()) return;
+      if (host && readingSession && err instanceof WorkbenchApiError && err.status === 404) {
+        get().stopEventStream();
+        set({ sessionMissing: true, connected: true });
+        return;
+      }
+      get().reportError(err, 'Failed to load session');
     }
   },
 }));

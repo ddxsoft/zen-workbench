@@ -11,7 +11,7 @@ import { computeEffectiveApprovalScopes, isWriteOnlyOnceApproval } from './appro
 export interface ApprovalQueueProps {
   approvals: ApprovalCard[];
   onceOnly?: boolean;
-  canApprove?: boolean;
+  canApprove?: boolean | ((card: ApprovalCard) => boolean);
 }
 
 export function ApprovalQueue({ approvals, onceOnly = false, canApprove = true }: ApprovalQueueProps) {
@@ -21,13 +21,14 @@ export function ApprovalQueue({ approvals, onceOnly = false, canApprove = true }
   const [conflictNotice, setConflictNotice] = useState<string | null>(null);
 
   if (approvals.length === 0) return null;
+  const allowed = (card: ApprovalCard) => typeof canApprove === 'function' ? canApprove(card) : canApprove;
 
   const respond = async (
     card: ApprovalCard,
     decision: 'approve' | 'deny',
     scope?: ApprovalScopeValue
   ) => {
-    if (!client || (decision === 'approve' && !canApprove)) return;
+    if (!client || (decision === 'approve' && !allowed(card))) return;
     setBusyId(card.approval_request_id);
     setConflictNotice(null);
     const effectiveScope: ApprovalScopeValue | undefined =
@@ -50,6 +51,9 @@ export function ApprovalQueue({ approvals, onceOnly = false, canApprove = true }
         );
         await refreshActiveSession();
       } else {
+        if (onceOnly && err instanceof WorkbenchApiError && (err.status === 401 || err.status >= 500)) {
+          useWorkbenchStore.getState().reportError(err);
+        }
         setConflictNotice(err instanceof Error ? err.message : 'Approval action failed');
       }
     } finally {
@@ -134,7 +138,7 @@ export function ApprovalQueue({ approvals, onceOnly = false, canApprove = true }
                 <button
                   key={scope}
                   type="button"
-                  disabled={!canApprove || isBusy}
+                  disabled={!allowed(card) || isBusy}
                   onClick={() => void respond(card, 'approve', scope)}
                   className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
                 >

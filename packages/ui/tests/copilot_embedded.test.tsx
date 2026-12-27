@@ -19,23 +19,30 @@ function setup() {
   const requests: string[] = [];
   const streams: (EventStreamOptions & { path: string })[] = [];
   const turns: unknown[] = [];
-  const state = { cursor: 6, approval: false, workspace: 'local' };
+  const state = { cursor: 6, approval: false, workspace: 'local', missing: false,
+    lifecycle: 'ACTIVE', created: undefined as unknown, busy: false };
   const client = new WorkbenchClient({
     kind: 'browser-same-origin', supportsCrossPortInstances: false,
     getCredentials: () => initialCredentials, setCredentials: () => {},
     async fetchJson<T>(path: string, init?: WorkbenchRequestInit): Promise<T> {
       const route = path.split('?')[0];
       requests.push((init?.method ?? 'GET') + ' ' + path);
-      const session = { session_id: 'A', workspace_id: state.workspace };
+      const session = { session_id: 'A', workspace_id: state.workspace, lifecycle_state: state.lifecycle };
       const card = {
         session_id: 'A', approval_request_id: 'apr', allowed_scopes: ['once', 'session'],
-        updated_at: completed.recorded_at, risks: [],
+        updated_at: completed.recorded_at, risks: [], requested_action: 'native.program.run:anim:write',
       };
       if (route === '/capabilities') return { workspace_id: 'local', features: { provider_control: true } } as T;
       if (route === '/sessions') {
+        state.created = init?.body;
         return (init?.method === 'POST' ? session : { items: [{ session_id: 'B' }] }) as T;
       }
+      if (route === '/sessions/A' && state.missing) throw new WorkbenchApiError(404, 'workbench.not_found', 'missing', false);
       if (route === '/sessions/A') return session as T;
+      if (route === '/sessions/A/interrupt') {
+        state.lifecycle = 'INTERRUPTED';
+        return {} as T;
+      }
       if (route === '/sessions/A/transcript') {
         return { session_id: 'A', latest_sequence_no: state.cursor, items: [] } as T;
       }
@@ -43,6 +50,7 @@ function setup() {
       if (route === '/sessions/A/interaction') return { interaction: null } as T;
       if (route === '/programs/runs') return { items: [] } as T;
       if (route === '/sessions/A/turns') {
+        if (state.busy) throw new WorkbenchApiError(409, 'workbench.session_busy', 'busy', true);
         turns.push(init?.body);
         return { turn_id: 't1' } as T;
       }
@@ -98,7 +106,7 @@ it('restores only the bound session, deduplicates callbacks and reopens the same
 });
 
 it('creates on first submit only and freezes the request before creating the session', async () => {
-  const { props, requests, turns } = setup();
+  const { props, requests, turns, state } = setup();
   const onSessionChange = vi.fn();
   const prepareTurn = (prompt: string) => {
     requests.push('prepare');
@@ -108,9 +116,10 @@ it('creates on first submit only and freezes the request before creating the ses
   const input = await screen.findByRole('textbox');
   expect(requests).toEqual(['GET /capabilities']);
   expect(screen.queryByRole('combobox')).toBeNull();
-  fireEvent.change(input, { target: { value: 'hello' } });
+  fireEvent.change(input, { target: { value: 'hello\nworld' } });
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-  await waitFor(() => expect(turns).toEqual([{ prompt: 'snapshot hello', turn_id: 't1' }]));
+  await waitFor(() => expect(turns).toEqual([{ prompt: 'snapshot hello\nworld', turn_id: 't1' }]));
+  expect(state.created).toEqual({});
   expect(requests.slice(1, 3)).toEqual(['prepare', 'POST /sessions']);
   expect(onSessionChange).toHaveBeenCalledWith('A');
 });
@@ -156,4 +165,101 @@ it('rejects a session from a different workspace before loading its history', as
   expect(requests).toEqual(['GET /capabilities', 'GET /sessions/A']);
   expect(streams).toHaveLength(0);
   expect(screen.queryByRole('textbox')).toBeNull();
+});
+
+it('keeps the draft when offline and rechecks the session before enabling actions', async () => {
+  const { props, streams, state, turns } = setup();
+  render(<ZenCopilotPanel {...props} resume={resume} canApprove={card => card.requested_action?.endsWith(':read') === true} />);
+  await waitFor(() => expect(streams).toHaveLength(1));
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'draft' } });
+  act(() => streams[0]!.onError(new WorkbenchApiError(503, 'workbench.unavailable', 'offline', true)));
+  expect(useWorkbenchStore.getState().connected).toBe(false);
+  expect(screen.getByText('Send').closest('button')?.disabled).toBe(true);
+  state.approval = true;
+  await act(async () => streams[0]!.onOpen?.());
+  expect(useWorkbenchStore.getState().connected).toBe(true);
+  expect(screen.getByDisplayValue('draft')).toBeTruthy();
+  expect(screen.getByText('Approve (once)').closest('button')?.disabled).toBe(true);
+  expect(screen.getByText('Send').closest('button')?.disabled).toBe(true);
+  expect(turns).toHaveLength(0);
+});
+
+it.each(['missing', 'interrupted'])('only detaches a %s session on user action', async reason => {
+  const { props, streams, requests, state, turns } = setup();
+  const onSessionChange = vi.fn();
+  state.missing = reason === 'missing';
+  render(<ZenCopilotPanel {...props} resume={resume} onSessionChange={onSessionChange} />);
+  if (!state.missing) {
+    await waitFor(() => expect(streams).toHaveLength(1));
+    fireEvent.click(screen.getByText('Interrupt'));
+  }
+  const reset = await screen.findByRole('button', { name: '解除绑定并开始新会话' });
+  expect(onSessionChange).not.toHaveBeenCalled();
+  fireEvent.click(reset);
+  expect(onSessionChange).toHaveBeenCalledWith(null);
+  expect(useWorkbenchStore.getState().activeSessionId).toBeNull();
+  expect(requests).not.toContain('POST /sessions');
+  expect(turns).toHaveLength(0);
+  expect((await screen.findByRole('textbox') as HTMLTextAreaElement).disabled).toBe(false);
+});
+
+it('ignores older same-session snapshots including empty approvals', async () => {
+  const { props, streams, state } = setup();
+  render(<ZenCopilotPanel {...props} resume={resume} />);
+  await waitFor(() => expect(streams).toHaveLength(1));
+  const get = useWorkbenchStore.getState;
+  const client = props.client;
+  let release!: () => void;
+  const old = client.listSessionApprovals('A', 'pending');
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  const spy = vi.spyOn(client, 'listSessionApprovals').mockImplementationOnce(() => delayed.then(() => old));
+  const earlier = get().refreshActiveSession();
+  await waitFor(() => expect(spy).toHaveBeenCalled());
+  state.approval = true;
+  await act(async () => streams[0]!.onEvent({ ...completed, event_type: 'ApprovalRequired' }));
+  await act(async () => { release(); await earlier; });
+  expect(get().pendingApprovals).toHaveLength(1);
+  expect(get().streamState.lastSequenceNo).toBe(7);
+});
+
+it('notifies the host of admission only after a successful turn and keeps rejected input', async () => {
+  const { props, streams, state } = setup();
+  const onTurnAccepted = vi.fn();
+  const onTurnRejected = vi.fn();
+  render(<ZenCopilotPanel {...props} resume={resume} prepareTurn={prompt => ({ prompt, turn_id: 't1' })}
+    onTurnAccepted={onTurnAccepted} onTurnRejected={onTurnRejected} />);
+  await waitFor(() => expect(streams).toHaveLength(1));
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'second' } });
+  state.busy = true;
+  fireEvent.click(screen.getByText('Send'));
+  await waitFor(() => expect(onTurnRejected).toHaveBeenCalledWith('t1'));
+  expect(onTurnAccepted).not.toHaveBeenCalled();
+  expect(screen.getByDisplayValue('second')).toBeTruthy();
+  state.busy = false;
+  fireEvent.click(screen.getByText('Send'));
+  await waitFor(() => expect(onTurnAccepted).toHaveBeenCalledWith('t1'));
+});
+
+it('does not let a pre-failure EXECUTING snapshot lock sending after a denied tool', async () => {
+  const { props, streams } = setup();
+  render(<ZenCopilotPanel {...props} resume={resume} />);
+  await waitFor(() => expect(streams).toHaveLength(1));
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'next' } });
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const session = (await props.client.getSession('A'));
+  vi.spyOn(props.client, 'getSession')
+    .mockImplementationOnce(async () => {
+      await gate;
+      return { ...session, latest_task_lifecycle_state: 'EXECUTING' };
+    })
+    .mockResolvedValue({ ...session, latest_task_lifecycle_state: 'FAILED' });
+  const slow = useWorkbenchStore.getState().refreshActiveSession();
+  await act(async () => {
+    streams[0]!.onEvent({ ...completed, event_type: 'TaskStateChanged', payload: { from_state: 'EXECUTING', to_state: 'FAILED' } });
+    streams[0]!.onEvent({ ...completed, sequence_no: 8, event_type: 'AssistantTurnFailed' });
+    release();
+    await slow;
+  });
+  expect(screen.getByText('Send').closest('button')?.disabled).toBe(false);
 });

@@ -6,6 +6,11 @@ export function TurnComposer({ embedded = false, canSubmit = true } = {}) {
   const host = useWorkbenchStore((s) => s.host);
   const restoring = useWorkbenchStore((s) => Boolean(s.activeSessionId && !s.activeSession));
   const readOnly = !canSubmit || (embedded && restoring);
+  const waiting = useWorkbenchStore((s) => embedded && (
+    s.pendingApprovals.length > 0 || !!s.pendingInteraction?.interaction ||
+    ['QUEUED', 'PLANNED', 'EXECUTING', 'WAITING_TOOL', 'WAITING_APPROVAL', 'WAITING_INTERACTION']
+      .includes(s.activeSession?.latest_task_lifecycle_state ?? '')
+  ));
   const client = useWorkbenchStore((s) => s.client);
   const activeSessionId = useWorkbenchStore((s) => s.activeSessionId);
   const skillCatalog = useWorkbenchStore((s) => s.skillCatalog);
@@ -26,8 +31,9 @@ export function TurnComposer({ embedded = false, canSubmit = true } = {}) {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const text = prompt.trim();
-    if (!client || !text || readOnly || submitting) return;
+    if (!client || !text || readOnly || submitting || waiting) return;
     setSubmitting(true);
+    let prepared: string | undefined;
     try {
       // Capture the host context before creating a session can yield to the user.
       const body = host?.().prepareTurn?.(text) ?? {
@@ -38,20 +44,26 @@ export function TurnComposer({ embedded = false, canSubmit = true } = {}) {
           subagent_preset: subagentPreset || undefined,
         }),
       };
+      prepared = 'turn_id' in body ? body.turn_id ?? undefined : undefined;
       let sid = activeSessionId;
       if (!sid) {
-        const created = await createSession(text.slice(0, 48));
+        const created = await createSession(embedded ? undefined : text.slice(0, 48));
         sid = created?.session_id ?? null;
       }
-      if (!sid || host !== useWorkbenchStore.getState().host || host?.().canSubmit === false) return;
+      const current = useWorkbenchStore.getState();
+      if (!sid || host !== current.host || host?.().canSubmit === false || !current.connected ||
+          current.activeSessionId !== sid || current.sessionMissing || current.activeSession?.lifecycle_state === 'INTERRUPTED') return;
       const res = await client.submitTurn(sid, body);
-      if (host !== useWorkbenchStore.getState().host) return;
+      if (host !== useWorkbenchStore.getState().host || sid !== useWorkbenchStore.getState().activeSessionId) return;
+      prepared = undefined;
+      host?.().onTurnAccepted?.(res.turn_id);
       setActiveTurnId(res.turn_id);
       setPrompt('');
       await refreshActiveSession();
     } catch (err) {
       if (host === useWorkbenchStore.getState().host) reportError(err, 'Failed to submit turn');
     } finally {
+      if (prepared && host === useWorkbenchStore.getState().host) host?.().onTurnRejected?.(prepared);
       setSubmitting(false);
     }
   };
@@ -148,7 +160,7 @@ export function TurnComposer({ embedded = false, canSubmit = true } = {}) {
         />
         <button
           type="submit"
-          disabled={readOnly || submitting || !prompt.trim()}
+          disabled={readOnly || waiting || submitting || !prompt.trim()}
           className="inline-flex items-center gap-1.5 self-end rounded-md bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
         >
           <Send className="h-3.5 w-3.5" />
