@@ -1,0 +1,220 @@
+#![cfg(feature = "test-mock-sidecar")]
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{
+    process::{Child, Command},
+    time::{sleep, timeout},
+};
+use zen_workbench_desktop_lib::{
+    discovery::{is_pid_alive, read_workbench_discovery},
+    sidecar::{SidecarMode, SidecarPool},
+    sse::SseRegistry,
+};
+const BIN: &str = env!("CARGO_BIN_EXE_mock_sidecar");
+fn pool() -> SidecarPool {
+    SidecarPool::new(BIN.into(), 2, Arc::new(SseRegistry::default())).unwrap()
+}
+fn ws(root: &Path, n: u8) -> PathBuf {
+    let dir = root.join(format!("space {n}"));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+fn external_profile(dir: &Path) -> PathBuf {
+    let profile = dir.join(".zen-agent");
+    fs::create_dir_all(&profile).unwrap();
+    fs::write(profile.join("service.json"),r#"{"auth":{"mode":"local_dev_single_user"},"local_workbench":{"enabled":true,"listen_address":"127.0.0.1:0","static_dir":"/fake","allowed_origins":[]}}"#).unwrap();
+    profile
+}
+async fn external(dir: &Path) -> Child {
+    let profile = external_profile(dir);
+    let child = Command::new(BIN)
+        .arg("serve")
+        .arg("--profile-dir")
+        .arg(profile)
+        .args(["--bind-address", "127.0.0.1:0"])
+        .kill_on_drop(true)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    timeout(Duration::from_secs(5), async {
+        while read_workbench_discovery(dir).is_err() {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    child
+}
+#[tokio::test]
+async fn dual_managed_sidecars_start_without_50051_conflict() {
+    let root = tempfile::tempdir().unwrap();
+    let p = pool();
+    let (a, b) = (ws(root.path(), 1), ws(root.path(), 2));
+    let (one, two, again) = tokio::join!(
+        p.ensure_workspace(&a),
+        p.ensure_workspace(&b),
+        p.ensure_workspace(&a)
+    );
+    let (one, two) = (one.unwrap(), two.unwrap());
+    assert_eq!(again.unwrap().pid, one.pid);
+    assert_ne!(one.listen_addr, two.listen_addr);
+    assert_ne!(one.pid, two.pid);
+    assert!(!one.workspace_id.is_empty() && !two.workspace_id.is_empty());
+    assert_eq!(p.summary().await.managed_count, 2);
+    p.shutdown_all().await;
+}
+#[tokio::test]
+async fn attaches_existing_external_process_without_spawning_or_killing() {
+    let root = tempfile::tempdir().unwrap();
+    let p = pool();
+    let mut child = external(root.path()).await;
+    let info = p.ensure_workspace(root.path()).await.unwrap();
+    assert_eq!(info.mode, SidecarMode::AttachedExternal);
+    assert_eq!(Some(info.pid), child.id());
+    let s = p.summary().await;
+    assert_eq!((s.managed_count, s.external_count), (0, 1));
+    p.shutdown_all().await;
+    assert!(is_pid_alive(info.pid));
+    assert!(read_workbench_discovery(root.path()).is_ok());
+    child.kill().await.unwrap();
+}
+#[tokio::test]
+async fn lru_evicts_oldest_idle_managed_slot_at_cap_2() {
+    let root = tempfile::tempdir().unwrap();
+    let p = pool();
+    let a = ws(root.path(), 1);
+    let one = p.ensure_workspace(&a).await.unwrap();
+    let two = p.ensure_workspace(&ws(root.path(), 2)).await.unwrap();
+    let three = p.ensure_workspace(&ws(root.path(), 3)).await.unwrap();
+    assert!(!is_pid_alive(one.pid));
+    assert!(!a.join(".zen-agent/runtime/workbench.json").exists());
+    assert!(is_pid_alive(two.pid) && is_pid_alive(three.pid));
+    assert_eq!(p.summary().await.managed_count, 2);
+    p.shutdown_all().await;
+}
+#[tokio::test]
+async fn busy_aware_lru_defers_eviction_when_non_active_slot_is_busy() {
+    let root = tempfile::tempdir().unwrap();
+    let p = pool();
+    let a = ws(root.path(), 1);
+    let b = ws(root.path(), 2);
+    let one = p.ensure_workspace(&a).await.unwrap();
+    let two = p.ensure_workspace(&b).await.unwrap();
+    let marker = a.join(".zen-agent/busy");
+    fs::write(&marker, "").unwrap();
+    p.sse_registry.register("stream", &two.instance_id);
+    p.ensure_workspace(&ws(root.path(), 3)).await.unwrap();
+    assert_eq!(p.summary().await.managed_count, 3);
+    assert!(p.snapshot(&one.instance_id).await.unwrap().pending_eviction);
+    assert!(is_pid_alive(one.pid) && is_pid_alive(two.pid));
+    fs::remove_file(marker).unwrap();
+    p.reap_idle().await;
+    assert_eq!(p.summary().await.managed_count, 2);
+    assert!(!is_pid_alive(one.pid));
+    p.shutdown_all().await;
+}
+#[tokio::test]
+async fn slow_probes_do_not_kill_busy_processes() {
+    let root = tempfile::tempdir().unwrap();
+    let p = pool();
+    for n in 1..=2 {
+        let a = ws(root.path(), n);
+        p.ensure_workspace(&a).await.unwrap();
+        fs::write(a.join(".zen-agent/slow"), "").unwrap();
+    }
+    p.ensure_workspace(&ws(root.path(), 3)).await.unwrap();
+    assert_eq!(p.summary().await.managed_count, 3);
+    p.shutdown_all().await;
+}
+#[tokio::test]
+async fn profile_in_use_retries_external_discovery() {
+    let root = tempfile::tempdir().unwrap();
+    let p = pool();
+    let profile = external_profile(root.path());
+    fs::write(profile.join("mock_locked"), "").unwrap();
+    let start = async {
+        timeout(Duration::from_secs(5), async {
+            while !profile.join("lock_attempt").exists() {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        fs::remove_file(profile.join("mock_locked")).unwrap();
+        external(root.path()).await
+    };
+    let (slot, mut child) = tokio::join!(p.ensure_workspace(root.path()), start);
+    assert_eq!(slot.unwrap().mode, SidecarMode::AttachedExternal);
+    p.shutdown_all().await;
+    assert!(child.try_wait().unwrap().is_none());
+    child.kill().await.unwrap();
+}
+#[tokio::test]
+async fn shutdown_all_terminates_all_managed_with_zero_orphans_and_cleans_pid_matched_discovery() {
+    let root = tempfile::tempdir().unwrap();
+    let p = pool();
+    let mut children = vec![];
+    for n in 1..=2 {
+        let dir = ws(root.path(), n);
+        let slot = p.ensure_workspace(&dir).await.unwrap();
+        children.push((slot.pid, dir));
+    }
+    p.shutdown_all().await;
+    p.shutdown_all().await;
+    for (pid, dir) in children {
+        assert!(!is_pid_alive(pid));
+        assert!(!dir.join(".zen-agent/runtime/workbench.json").exists());
+    }
+    assert!(p.ensure_workspace(root.path()).await.is_err());
+}
+
+#[tokio::test]
+async fn detects_crashes_and_restarts_without_stale_discovery() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = pool();
+    let mut events = p.subscribe();
+    let slot = p.ensure_workspace(dir.path()).await.unwrap();
+    assert_eq!(events.recv().await.unwrap().status, "ready");
+    let marker = dir.path().join(".zen-agent/crash");
+    fs::write(&marker, "").unwrap();
+    assert!(p.probe_slot_busy(&slot).await);
+    let event = timeout(Duration::from_secs(3), async {
+        loop {
+            p.reap_crashed().await;
+            if let Ok(event) = events.try_recv() {
+                return event;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(event.status, "crashed");
+    assert!(!serde_json::to_string(&event)
+        .unwrap()
+        .contains("private-data"));
+    assert!(!is_pid_alive(slot.pid));
+    fs::remove_file(marker).unwrap();
+    let new = p.restart_workspace(dir.path()).await.unwrap();
+    assert!(is_pid_alive(new.pid));
+    p.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn staged_personal_smoke_when_enabled() {
+    let Some(bin) = std::env::var_os("ZEN_DESKTOP_TEST_PERSONAL_BIN") else {
+        return;
+    };
+    let p = SidecarPool::new(bin.into(), 2, Arc::new(SseRegistry::default())).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let slot = p.ensure_workspace(tmp.path()).await.unwrap();
+    assert!(!slot.workspace_id.is_empty());
+    assert!(!p.probe_slot_busy(&slot).await);
+    p.shutdown_all().await;
+    assert!(!is_pid_alive(slot.pid));
+}
