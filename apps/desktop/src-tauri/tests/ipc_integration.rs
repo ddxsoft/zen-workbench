@@ -405,3 +405,23 @@ async fn rejected_refresh_preserves_unauthorized_for_both_transports() {
     assert_eq!(rt.sse_registry.count(&id), 0);
     rt.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn refresh_refuses_a_profile_that_changed_security_policy() {
+    let root = tempfile::tempdir().unwrap();
+    let rt = runtime(root.path());
+    let original = server(root.path(), &"a".repeat(64), true).await;
+    let id = open(&rt, root.path()).await;
+    original.unauthorized.store(true, Ordering::Release);
+    let mut replacement = server(root.path(), &"b".repeat(64), true).await;
+    let service = root.path().join(".zen-agent/service.json");
+    let team = r#"{"auth":{"mode":"team_enforced"}}"#;
+    std::fs::write(&service, team).unwrap();
+    let result = execute_workbench_fetch(&rt, fetch(&id, "/sessions"))
+        .await
+        .unwrap();
+    assert_eq!(result.status, 401);
+    assert!(replacement.requests.try_recv().is_err());
+    assert_eq!(std::fs::read_to_string(service).unwrap(), team);
+    rt.shutdown().await.unwrap();
+}

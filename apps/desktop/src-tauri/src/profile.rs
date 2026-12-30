@@ -72,7 +72,116 @@ fn check_address(address: Option<&Value>) -> DesktopResult<()> {
     Ok(())
 }
 
+// serde_json::Value normally keeps the last duplicate key. That could turn
+// conflicting security settings into a different, apparently valid profile.
+struct UniqueJson(Value);
+impl<'de> serde::Deserialize<'de> for UniqueJson {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = UniqueJson;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("JSON without duplicate fields")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<UniqueJson, A::Error> {
+                let mut object = serde_json::Map::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    if object.contains_key(&key) {
+                        return Err(serde::de::Error::custom("duplicate profile field"));
+                    }
+                    object.insert(key, map.next_value::<UniqueJson>()?.0);
+                }
+                Ok(UniqueJson(Value::Object(object)))
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<UniqueJson, A::Error> {
+                let mut array = vec![];
+                while let Some(item) = seq.next_element::<UniqueJson>()? {
+                    array.push(item.0);
+                }
+                Ok(UniqueJson(Value::Array(array)))
+            }
+            fn visit_unit<E>(self) -> Result<UniqueJson, E> {
+                Ok(UniqueJson(Value::Null))
+            }
+            fn visit_bool<E>(self, v: bool) -> Result<UniqueJson, E> {
+                Ok(UniqueJson(v.into()))
+            }
+            fn visit_str<E>(self, v: &str) -> Result<UniqueJson, E> {
+                Ok(UniqueJson(v.into()))
+            }
+            fn visit_i64<E>(self, v: i64) -> Result<UniqueJson, E> {
+                Ok(UniqueJson(v.into()))
+            }
+            fn visit_u64<E>(self, v: u64) -> Result<UniqueJson, E> {
+                Ok(UniqueJson(v.into()))
+            }
+            fn visit_f64<E>(self, v: f64) -> Result<UniqueJson, E> {
+                Ok(UniqueJson(v.into()))
+            }
+        }
+        d.deserialize_any(Visitor)
+    }
+}
+
+fn valid_origin(s: &str) -> bool {
+    if s.len() > 512 || s.contains('*') || s.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    let Some((_, authority)) = s.split_once("://") else {
+        return false;
+    };
+    if authority.contains(['/', '\\', '?', '#', '@']) || authority.ends_with(':') {
+        return false;
+    }
+    let Ok(url) = reqwest::Url::parse(s) else {
+        return false;
+    };
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    if url.port() == Some(0) {
+        return false;
+    }
+    match url.scheme() {
+        "http" | "https" => matches!(host, "localhost" | "127.0.0.1" | "[::1]"),
+        "app" | "tauri" => {
+            !host.is_empty()
+                && !host.starts_with('.')
+                && !host.ends_with('.')
+                && host.bytes().all(|c| {
+                    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'.')
+                })
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn validate_existing_profile(ws: &Path) -> DesktopResult<()> {
+    check_file(&profile_dir_for_workspace(ws), true)?;
+    let path = service_json_path(ws);
+    if service_patch(&path)?.is_some() {
+        return Err(DesktopError::invalid_service_config(
+            "Profile no longer ready",
+        ));
+    }
+    Ok(())
+}
+
 pub fn validate_and_prepare_service_json(path: &Path) -> DesktopResult<bool> {
+    let Some(doc) = service_patch(path)? else {
+        return Ok(false);
+    };
+    save_json_atomic(path, &doc)?;
+    Ok(true)
+}
+
+fn service_patch(path: &Path) -> DesktopResult<Option<Value>> {
     let invalid = || {
         DesktopError::invalid_service_config(format!(
             "Invalid service configuration: {}",
@@ -80,7 +189,7 @@ pub fn validate_and_prepare_service_json(path: &Path) -> DesktopResult<bool> {
         ))
     };
     check_file(path, false)?;
-    let mut doc: Value = serde_json::from_slice(&fs::read(path)?).map_err(|_| invalid())?;
+    let UniqueJson(mut doc) = serde_json::from_slice(&fs::read(path)?).map_err(|_| invalid())?;
     if !doc.is_object() {
         return Err(invalid());
     }
@@ -129,11 +238,7 @@ pub fn validate_and_prepare_service_json(path: &Path) -> DesktopResult<bool> {
     let has_origins = match obj.get("allowed_origins") {
         None => false,
         Some(Value::Array(list))
-            if list.len() <= 16
-                && list.iter().all(|v| {
-                    v.as_str()
-                        .is_some_and(|s| !s.trim().is_empty() && !s.contains('*'))
-                }) =>
+            if list.len() <= 16 && list.iter().all(|v| v.as_str().is_some_and(valid_origin)) =>
         {
             !list.is_empty()
         }
@@ -145,11 +250,10 @@ pub fn validate_and_prepare_service_json(path: &Path) -> DesktopResult<bool> {
         obj.insert("allowed_origins".into(), json!(["tauri://localhost"]));
     }
     if old == block {
-        return Ok(false);
+        return Ok(None);
     }
     doc["local_workbench"] = block;
-    save_json_atomic(path, &doc)?;
-    Ok(true)
+    Ok(Some(doc))
 }
 
 pub fn ensure_workspace_profile_ready(ws: &Path, bin: &Path) -> DesktopResult<PathBuf> {
@@ -206,6 +310,24 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn conflicting_fields_and_bad_origins_do_not_get_rewritten() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("service.json");
+        for cfg in [
+            r#"{"auth":{"mode":"team_enforced","mode":"local_dev_single_user"}}"#,
+            r#"{"auth":{"mode":"local_dev_single_user"},"local_workbench":{"enabled":false,"enabled":true}}"#,
+            r#"{"auth":{"mode":"local_dev_single_user"},"local_workbench":{"allowed_origins":["https://localhost/path"]}}"#,
+            r#"{"auth":{"mode":"local_dev_single_user"},"local_workbench":{"allowed_origins":["http://example.com"]}}"#,
+        ] {
+            fs::write(&file, cfg).unwrap();
+            assert_eq!(
+                validate_and_prepare_service_json(&file).unwrap_err().code,
+                "desktop.invalid_service_config"
+            );
+            assert_eq!(fs::read_to_string(&file).unwrap(), cfg);
+        }
+    }
     #[test]
     fn defaults() {
         let root = tempfile::tempdir().unwrap();

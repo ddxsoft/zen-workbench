@@ -323,3 +323,29 @@ async fn managed_engines_ignore_parent_workspace_overrides() {
         .unwrap();
     assert!(status.success());
 }
+
+#[tokio::test]
+async fn invalid_discovery_blocks_patch_and_cached_reuse() {
+    let root = tempfile::tempdir().unwrap();
+    let p = pool();
+    let profile = external_profile(root.path());
+    let path = profile.join("runtime/workbench.json");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let raw = r#"{"auth":{"mode":"local_dev_single_user"}}"#;
+    let service = profile.join("service.json");
+    fs::write(&service, raw).unwrap();
+    fs::write(&path, vec![b' '; 16385]).unwrap();
+    assert_eq!(
+        p.ensure_workspace(root.path()).await.unwrap_err().code,
+        "desktop.discovery_oversized"
+    );
+    assert_eq!(fs::read_to_string(&service).unwrap(), raw);
+    fs::remove_file(&path).unwrap();
+    p.ensure_workspace(root.path()).await.unwrap();
+    fs::write(&path, vec![b' '; 16385]).unwrap();
+    assert_eq!(
+        p.ensure_workspace(root.path()).await.unwrap_err().code,
+        "desktop.discovery_oversized"
+    );
+    p.shutdown_all().await;
+}

@@ -560,6 +560,9 @@ impl SidecarPool {
         let ws = dunce::canonicalize(ws)?;
         let id = compute_instance_id(&ws);
         let _guard = self.lock_workspace(&id).await;
+        // Never patch an untrusted workspace or reuse a cached connection
+        // before checking the current discovery document.
+        discover_if_present(&ws)?;
         let path = ws.clone();
         let bin = self.bin.clone();
         let profile =
@@ -623,6 +626,7 @@ impl SidecarPool {
         if current.mode != SidecarMode::AttachedExternal || current.epoch != seen_epoch {
             return Ok(current);
         }
+        crate::profile::validate_existing_profile(&current.workspace_path)?;
         let mut refreshed = self
             .external(&current.workspace_path)
             .await?
