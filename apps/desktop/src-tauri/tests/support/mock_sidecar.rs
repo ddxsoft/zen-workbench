@@ -34,6 +34,14 @@ fn main() {
     }
     assert_eq!(env::args().nth(1).as_deref(), Some("serve"));
     let profile = PathBuf::from(arg("--profile-dir"));
+    if flag("MOCK_CHECK_ISOLATION") {
+        assert!(env::var_os("ZEN_AGENT_DATABASE_URL").is_none());
+        assert!(env::var_os("ZEN_AGENT_WORKSPACE_ROOT").is_none());
+        assert_eq!(
+            dunce::canonicalize(env::current_dir().unwrap()).unwrap(),
+            profile.parent().unwrap()
+        );
+    }
     if flag("MOCK_FAIL_PROFILE_IN_USE") || profile.join("mock_locked").exists() {
         fs::write(profile.join("lock_attempt"), "").unwrap();
         eprintln!("profile_in_use");
@@ -119,7 +127,13 @@ fn respond(
                 if profile.join("slow").exists() {
                     std::thread::sleep(Duration::from_secs(2));
                 }
-                json!({"items":[{"session_id":"s1","latest_task_lifecycle_state":"COMPLETED"}]})
+                // v0.34.0 includes task lifecycle only on the session detail route.
+                json!({"items":[{"session_id":"s1","lifecycle_state":"ACTIVE"}]})
+            }
+            "/sessions/s1" => {
+                let state =
+                    fs::read_to_string(profile.join("task")).unwrap_or_else(|_| "COMPLETED".into());
+                json!({"session_id":"s1","latest_task_lifecycle_state":state})
             }
             "/sessions/s1/shell-runs" => {
                 if flag("MOCK_BUSY_SHELL") || profile.join("busy").exists() {

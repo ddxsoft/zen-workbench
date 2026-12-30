@@ -209,7 +209,16 @@ impl ManagedChildHandle {
         if !bin.is_file() {
             return Err(DesktopError::sidecar_missing("Missing zen-personal binary"));
         }
-        let mut cmd = Command::new(bin);
+        let mut cmd = Command::new(dunce::canonicalize(bin)?);
+        // The service prioritizes these CLI environment variables over its
+        // profile. Inheriting them could silently merge two workspaces.
+        cmd.env_remove("ZEN_AGENT_DATABASE_URL")
+            .env_remove("ZEN_AGENT_WORKSPACE_ROOT")
+            .current_dir(
+                profile
+                    .parent()
+                    .ok_or_else(|| DesktopError::invalid_request("Missing workspace"))?,
+            );
         cmd.arg("serve")
             .arg("--profile-dir")
             .arg(profile)
@@ -288,7 +297,7 @@ impl ManagedChildHandle {
 }
 
 enum SidecarOwnership {
-    Managed(ManagedChildHandle),
+    Managed(Box<ManagedChildHandle>),
     AttachedExternal,
 }
 struct SidecarSlot {
@@ -326,6 +335,17 @@ pub struct SidecarPool {
     eviction: Mutex<()>,
     closed: AtomicBool,
     events: broadcast::Sender<SidecarStatusEvent>,
+}
+
+fn task_idle(session: &Value) -> Option<bool> {
+    let state = session.get("latest_task_lifecycle_state")?;
+    Some(
+        state.is_null()
+            || matches!(
+                state.as_str()?.to_ascii_lowercase().as_str(),
+                "completed" | "failed" | "canceled" | "cancelled"
+            ),
+    )
 }
 
 impl SidecarPool {
@@ -493,7 +513,7 @@ impl SidecarPool {
         })
         .await;
         if let Ok(Ok(Some(slot))) = ready {
-            return Ok((slot, SidecarOwnership::Managed(child)));
+            return Ok((slot, SidecarOwnership::Managed(Box::new(child))));
         }
         child.stop().await;
         cleanup_stale_workbench_if_pid_matches(ws, pid);
@@ -536,6 +556,7 @@ impl SidecarPool {
         if self.closed.load(Ordering::Acquire) {
             return Err(DesktopError::cancelled("Desktop is shutting down"));
         }
+        // Verbatim Windows paths contain a '?' which the SQLite URL parser rejects.
         let ws = dunce::canonicalize(ws)?;
         let id = compute_instance_id(&ws);
         let _guard = self.lock_workspace(&id).await;
@@ -618,38 +639,46 @@ impl SidecarPool {
     async fn idle(&self, slot: &SlotSnapshot) -> Option<bool> {
         let sessions = self.get_json(slot, "/sessions?limit=20").await?;
         let items = sessions["items"].as_array()?;
-        let mut paths = Vec::new();
-        for session in items {
-            let state = &session["latest_task_lifecycle_state"];
-            if !state.is_null()
-                && !matches!(
-                    state.as_str()?.to_ascii_lowercase().as_str(),
-                    "completed" | "failed" | "canceled" | "cancelled"
-                )
-            {
-                return Some(false);
+        if items.len() > 20 {
+            return None;
+        }
+        // v0.34.0 omits task state in the list. A missing field is not evidence
+        // of idleness. Bound detail and shell requests together under one deadline.
+        let mut probes = Vec::new();
+        for (index, session) in items.iter().enumerate() {
+            let id = session["session_id"].as_str()?;
+            if matches!(id, "" | "." | "..") {
+                return None;
             }
-            if paths.len() < 4 {
-                let id = session["session_id"].as_str()?;
-                if matches!(id, "" | "." | "..") {
-                    return None;
+            let escaped =
+                percent_encoding::utf8_percent_encode(id, percent_encoding::NON_ALPHANUMERIC);
+            let path = format!("/sessions/{escaped}");
+            if session.get("latest_task_lifecycle_state").is_some() {
+                if !task_idle(session)? {
+                    return Some(false);
                 }
-                let escaped =
-                    percent_encoding::utf8_percent_encode(id, percent_encoding::NON_ALPHANUMERIC);
-                paths.push(format!("/sessions/{escaped}/shell-runs"));
+            } else {
+                probes.push((path.clone(), false));
+            }
+            if index < 4 {
+                probes.push((format!("{path}/shell-runs"), true));
             }
         }
-        let shells = stream::iter(paths)
-            .map(|path| async move {
+        let sessions = stream::iter(probes)
+            .map(|(path, shell)| async move {
                 let response = self.get_json(slot, &path).await.ok_or(())?;
-                Ok::<bool, ()>(response["active"].as_array().ok_or(())?.is_empty())
+                if shell {
+                    Ok::<bool, ()>(response["active"].as_array().ok_or(())?.is_empty())
+                } else {
+                    task_idle(&response).ok_or(())
+                }
             })
             .buffer_unordered(4)
             .try_collect::<Vec<_>>();
-        let (shells, programs) =
-            tokio::join!(shells, self.get_json(slot, "/programs/runs?limit=10"));
+        let (sessions, programs) =
+            tokio::join!(sessions, self.get_json(slot, "/programs/runs?limit=10"));
         Some(
-            shells.ok()?.into_iter().all(|idle| idle)
+            sessions.ok()?.into_iter().all(|idle| idle)
                 && programs?["items"].as_array()?.iter().all(|item| {
                     item["state"]
                         .as_str()

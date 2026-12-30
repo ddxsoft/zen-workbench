@@ -218,3 +218,108 @@ async fn staged_personal_smoke_when_enabled() {
     p.shutdown_all().await;
     assert!(!is_pid_alive(slot.pid));
 }
+
+// Exit the test host without running destructors. Only the kernel job guard
+// can stop the managed process in this scenario.
+#[cfg(windows)]
+#[tokio::test]
+async fn windows_job_closes_on_abrupt_host_exit() {
+    const VAR: &str = "ZEN_TEST_JOB_CHILD_ROOT";
+    if let Some(path) = std::env::var_os(VAR) {
+        let p = pool();
+        let slot = p.ensure_workspace(Path::new(&path)).await.unwrap();
+        assert!(is_pid_alive(slot.pid));
+        std::process::exit(0);
+    }
+    let root = tempfile::tempdir().unwrap();
+    let mut host = Command::new(std::env::current_exe().unwrap());
+    host.args(["--exact", "windows_job_closes_on_abrupt_host_exit"])
+        .env(VAR, root.path())
+        .kill_on_drop(true)
+        .stdout(Stdio::null());
+    let status = timeout(Duration::from_secs(20), host.status())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(status.success());
+    let doc = read_workbench_discovery(root.path()).unwrap();
+    timeout(Duration::from_secs(3), async {
+        while is_pid_alive(doc.pid) {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("job leaked a child process");
+}
+
+#[tokio::test]
+async fn busy_hard_cap_blocks_more_engines_until_a_permit_is_reclaimed() {
+    let root = tempfile::tempdir().unwrap();
+    let p = pool();
+    for n in 1..=4 {
+        let slot = p.ensure_workspace(&ws(root.path(), n)).await.unwrap();
+        p.sse_registry.register(&format!("s{n}"), &slot.instance_id);
+    }
+    let next = ws(root.path(), 5);
+    assert_eq!(
+        p.ensure_workspace(&next).await.unwrap_err().code,
+        "desktop.busy"
+    );
+    assert_eq!(p.summary().await.managed_count, 4);
+    p.sse_registry.cancel("s1");
+    let slot = p.ensure_workspace(&next).await.unwrap();
+    assert!(is_pid_alive(slot.pid));
+    assert_eq!(p.summary().await.managed_count, 4);
+    p.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn missing_task_state_in_list_requires_session_detail_before_eviction() {
+    let root = tempfile::tempdir().unwrap();
+    let p = pool();
+    let path = ws(root.path(), 1);
+    let slot = p.ensure_workspace(&path).await.unwrap();
+    let task = path.join(".zen-agent/task");
+    for state in [
+        "EXECUTING",
+        "WAITING_APPROVAL",
+        "WAITING_INTERACTION",
+        "UNKNOWN",
+    ] {
+        fs::write(&task, state).unwrap();
+        assert!(p.probe_slot_busy(&slot).await, "failed to protect {state}");
+    }
+    fs::write(&task, "EXECUTING").unwrap();
+    let idle = p.ensure_workspace(&ws(root.path(), 2)).await.unwrap();
+    p.ensure_workspace(&ws(root.path(), 3)).await.unwrap();
+    assert!(is_pid_alive(slot.pid));
+    assert!(!is_pid_alive(idle.pid));
+    fs::write(task, "COMPLETED").unwrap();
+    assert!(!p.probe_slot_busy(&slot).await);
+    p.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn managed_engines_ignore_parent_workspace_overrides() {
+    // Isolate environment changes in a subprocess, never mutate parallel tests.
+    if std::env::var_os("MOCK_CHECK_ISOLATION").is_some() {
+        let root = tempfile::tempdir().unwrap();
+        let p = pool();
+        p.ensure_workspace(root.path()).await.unwrap();
+        p.shutdown_all().await;
+        return;
+    }
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "managed_engines_ignore_parent_workspace_overrides",
+        ])
+        .env("MOCK_CHECK_ISOLATION", "1")
+        .env("ZEN_AGENT_DATABASE_URL", "sqlite://other.db")
+        .env("ZEN_AGENT_WORKSPACE_ROOT", "other")
+        .kill_on_drop(true)
+        .status()
+        .await
+        .unwrap();
+    assert!(status.success());
+}
