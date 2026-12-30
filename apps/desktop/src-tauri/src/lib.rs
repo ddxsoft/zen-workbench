@@ -3,3 +3,4 @@ pub fn run() {}
 pub mod state;
 pub mod profile;
 pub mod discovery;
+pub mod sse;
