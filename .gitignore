@@ -7,3 +7,5 @@ test-results/
 *.tsbuildinfo
 .env
 .env.*
+apps/desktop/src-tauri/binaries/
+apps/desktop/src-tauri/target/

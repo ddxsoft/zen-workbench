@@ -6,8 +6,10 @@
   "packageManager": "pnpm@10.10.0",
   "scripts": {
     "check:contract": "node scripts/check-contract.mjs",
+    "stage:sidecar": "node scripts/stage-sidecar.mjs",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
+    "test:scripts": "node --test scripts/*.test.mjs",
     "build": "pnpm --filter @zen-agent/workbench-web build"
   },
   "devDependencies": {
