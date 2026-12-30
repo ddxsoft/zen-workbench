@@ -5,3 +5,4 @@ pub mod profile;
 pub mod discovery;
 pub mod sse;
 pub mod sidecar;
+pub mod ipc;

@@ -87,6 +87,24 @@ impl fmt::Debug for SlotConnectionSnapshot {
     }
 }
 impl SlotConnectionSnapshot {
+    pub(crate) fn check_payload(&self, body: &Value) -> DesktopResult<()> {
+        fn contains(v: &Value, token: &str) -> bool {
+            match v {
+                Value::String(s) => s.contains(token),
+                Value::Array(a) => a.iter().any(|v| contains(v, token)),
+                Value::Object(m) => m
+                    .iter()
+                    .any(|(k, v)| k.contains(token) || contains(v, token)),
+                _ => false,
+            }
+        }
+        if contains(body, &self.token) {
+            return Err(DesktopError::invalid_request(
+                "Response contained an engine credential",
+            ));
+        }
+        Ok(())
+    }
     fn new(ws: &Path, doc: WorkbenchDiscovery, mode: SidecarMode) -> Self {
         Self {
             instance_id: compute_instance_id(ws),
@@ -426,6 +444,7 @@ impl SidecarPool {
         )
         .await
         .ok()??;
+        slot.check_payload(&caps).ok()?;
         slot.workspace_id = caps["workspace_id"]
             .as_str()
             .filter(|s| !s.is_empty())?
@@ -652,6 +671,18 @@ impl SidecarPool {
         self.notify(&snapshot, "draining", None).await;
         slot.stop().await;
         self.notify(&snapshot, "stopped", None).await;
+    }
+    pub async fn remove_inactive(&self, id: &str) {
+        let _guard = self.lock_workspace(id).await;
+        if self.active_instance_id.read().await.as_deref() == Some(id) {
+            return;
+        }
+        if let Some(slot) = self.snapshot(id).await {
+            if slot.mode == SidecarMode::Managed && self.probe_slot_busy(&slot).await {
+                return;
+            }
+            self.remove(id).await;
+        }
     }
     async fn remove(&self, id: &str) {
         let old = self.slots.lock().await.remove(id);
