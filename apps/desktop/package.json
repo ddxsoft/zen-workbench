@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "stage:sidecar": "pnpm -w stage:sidecar",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
