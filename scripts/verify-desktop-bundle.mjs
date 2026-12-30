@@ -47,11 +47,16 @@ export function verifyFrontendDist(distDir) {
   requireFile(index);
   auditBundleTree(distDir);
   const assets = join(distDir, 'assets');
-  const html = readFileSync(index, 'utf8');
-  const linked = [...html.matchAll(/\bhref=["'](?:\.?\/)?assets\/([^/\\:"']+\.css)["']/gi)];
-  // Do not let a stale stylesheet left in dist mask a missing Vite entry.
-  const files = linked.length ? linked.map(([, name]) => join(assets, name)) : matches(assets, '.css');
-  if (!files.length) throw new Error('Missing frontend CSS in ' + distDir);
+  // Only Vite's actual stylesheet links count, never preloads or stale files.
+  const html = readFileSync(index, 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+  const files = [];
+  for (const [link] of html.matchAll(/<link\b[^>]*>/gi)) {
+    if (!/\srel\s*=\s*["']stylesheet["']/i.test(link)) continue;
+    const href = link.match(/\shref\s*=\s*["'](?:\.?\/)?assets\/([^/\\:"']+\.css)["']/i);
+    if (!href) throw new Error('Invalid frontend CSS stylesheet link');
+    files.push(join(assets, href[1]));
+  }
+  if (!files.length) throw new Error('Missing frontend CSS stylesheet link in ' + index);
   const css = files.map((path) => {
     requireFile(path);
     return readFileSync(path, 'utf8');

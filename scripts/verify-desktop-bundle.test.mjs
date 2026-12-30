@@ -58,6 +58,16 @@ test('requires a nonempty frontend and actual shared UI utility rules in built C
   }
   put(css, utilities);
   verifyFrontendDist(dir);
+  for (const html of [
+    '<main></main>',
+    '<link rel="preload" as="style" href="/assets/workbench.css">',
+    '<!-- <link rel="stylesheet" href="/assets/workbench.css"> -->',
+  ]) {
+    put(join(dir, 'index.html'), html);
+    assert.throws(() => verifyFrontendDist(dir), /stylesheet/i);
+  }
+  put(join(dir, 'index.html'), '<link href="./assets/workbench.css" rel="stylesheet">');
+  verifyFrontendDist(dir);
   put(join(dir, 'assets/previous.css'), utilities);
   put(css, '.unrelated{}');
   assert.throws(() => verifyFrontendDist(dir), /utility/i);
