@@ -22,11 +22,17 @@ pub enum SseChannelMessage {
     Closed,
 }
 
-// Newline is a single ASCII byte and cannot occur inside a UTF-8 code point.
-// Decode complete lines only, retaining any partial code point in the raw tail.
+// A newline is one ASCII byte and cannot split a UTF-8 code point. Decode
+// complete lines only, keeping any incomplete code point in the raw tail.
 #[derive(Default)]
 pub struct IncrementalSseParser {
     tail: Vec<u8>,
+    started: bool,
+    frame: Frame,
+}
+
+#[derive(Default)]
+struct Frame {
     data: String,
     event_name: String,
     event_id: String,
@@ -37,54 +43,91 @@ impl IncrementalSseParser {
     pub fn push_bytes(&mut self, chunk: &[u8]) -> Vec<Value> {
         let mut events = vec![];
         for part in chunk.split_inclusive(|b| *b == b'\n') {
-            let end = part.ends_with(b"\n");
-            if self.tail.len() + self.data.len() + part.len() > 16 * 1024 * 1024 {
-                self.discard = true;
+            if self.tail.len() + self.frame.data.len() + part.len() > 16 * 1024 * 1024 {
+                self.frame.discard = true;
+                self.frame.data.clear();
                 self.tail.clear();
+                // This oversized line cannot be the empty frame delimiter.
                 self.tail.push(b'!');
             } else {
                 self.tail.extend_from_slice(part);
             }
-            if end {
-                let raw = std::mem::take(&mut self.tail);
-                let line = String::from_utf8_lossy(&raw);
-                let line = line.trim_end_matches(['\r', '\n']);
-                if line.is_empty() {
-                    if let Some(event) = self.dispatch() {
-                        events.push(event);
-                    }
-                } else if !self.discard {
-                    if let Some(data) = line.strip_prefix("data:") {
-                        if !self.data.is_empty() {
-                            self.data.push('\n');
-                        }
-                        self.data.push_str(data.strip_prefix(' ').unwrap_or(data));
-                    } else if let Some(name) = line.strip_prefix("event:") {
-                        self.event_name = name.trim().into();
-                    } else if let Some(id) = line.strip_prefix("id:") {
-                        self.event_id = id.trim().into();
-                    }
+            if part.ends_with(b"\n") {
+                self.tail.pop();
+                if let Some(event) = self.consume_line(false) {
+                    events.push(event);
                 }
             }
         }
         events
     }
+
     pub fn finish(&mut self) -> Vec<Value> {
-        self.push_bytes(b"\n\n")
+        // parser.ts consumes a final unterminated data line only. A partial
+        // id/event line must not overwrite the completed frame's metadata.
+        if !self.tail.is_empty() {
+            self.consume_line(true);
+        }
+        std::mem::take(&mut self.frame)
+            .dispatch()
+            .into_iter()
+            .collect()
     }
-    fn dispatch(&mut self) -> Option<Value> {
-        let frame = std::mem::take(self);
-        if frame.discard || frame.data.is_empty() {
+
+    fn consume_line(&mut self, eof: bool) -> Option<Value> {
+        let mut raw = self.tail.as_slice();
+        if !self.started {
+            raw = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw);
+            self.started = true;
+        }
+        let line = String::from_utf8_lossy(raw.strip_suffix(b"\r").unwrap_or(raw));
+        let frame = &mut self.frame;
+        if !eof && line.is_empty() {
+            self.tail.clear();
+            return std::mem::take(frame).dispatch();
+        }
+        if !frame.discard {
+            if let Some(data) = line.strip_prefix("data:") {
+                if !frame.data.is_empty() {
+                    frame.data.push('\n');
+                }
+                frame.data.push_str(data.strip_prefix(' ').unwrap_or(data));
+            } else if !eof {
+                if let Some(name) = line.strip_prefix("event:") {
+                    frame.event_name = name.trim().into();
+                } else if let Some(id) = line.strip_prefix("id:") {
+                    frame.event_id = id.trim().into();
+                }
+            }
+        }
+        self.tail.clear();
+        None
+    }
+}
+
+// The SDK falls back to Number.parseInt(id, 10) || 0, accepting a signed
+// decimal prefix even when an opaque suffix follows the sequence number.
+fn sequence_from_id(id: &str) -> i64 {
+    let unsigned = id.strip_prefix(['+', '-']).unwrap_or(id);
+    let digits = unsigned.bytes().take_while(u8::is_ascii_digit).count();
+    id[..id.len() - unsigned.len() + digits]
+        .parse()
+        .unwrap_or_default()
+}
+
+impl Frame {
+    fn dispatch(self) -> Option<Value> {
+        if self.discard || self.data.is_empty() {
             return None;
         }
-        let mut doc: Value = serde_json::from_str(&frame.data).ok()?;
-        if !doc.is_object() {
+        let mut doc: Value = serde_json::from_str(&self.data).ok()?;
+        if !doc.is_object() && !doc.is_array() {
             return None;
         }
         let seq = if doc["sequence_no"].is_number() {
             doc["sequence_no"].take()
         } else {
-            json!(frame.event_id.parse::<i64>().unwrap_or_default())
+            json!(sequence_from_id(&self.event_id))
         };
         let payload = if doc["payload"].is_object() || doc["payload"].is_array() {
             doc["payload"].take()
@@ -93,14 +136,19 @@ impl IncrementalSseParser {
         };
         let kind = doc["event_type"]
             .as_str()
-            .unwrap_or(if frame.event_name.is_empty() {
+            .unwrap_or(if self.event_name.is_empty() {
                 "message"
             } else {
-                &frame.event_name
+                &self.event_name
             });
-        Some(
-            json!({"schema_version":"zen.workbench.events/v1","sequence_no":seq,"event_type":kind,"session_id":doc["session_id"].as_str().unwrap_or_default(),"recorded_at":doc["recorded_at"].as_str().unwrap_or_default(),"payload":payload}),
-        )
+        Some(json!({
+            "schema_version": "zen.workbench.events/v1",
+            "sequence_no": seq,
+            "event_type": kind,
+            "session_id": doc["session_id"].as_str().unwrap_or_default(),
+            "recorded_at": doc["recorded_at"].as_str().unwrap_or_default(),
+            "payload": payload
+        }))
     }
 }
 
@@ -195,6 +243,34 @@ impl SseRegistry {
 mod tests {
     use super::*;
     #[test]
+    fn sdk_bom_id_and_unterminated_lines() {
+        // Capture parser.ts behavior for single-byte TextDecoder chunks.
+        let input = concat!(
+            "\u{feff}data: {\"session_id\":\"first\"}\n\n",
+            "id: +42-tail\r\ndata: {}\n\n",
+            "id: 7\ndata: {}\nid: ignored",
+        );
+        let mut parser = IncrementalSseParser::default();
+        let mut events: Vec<_> = input
+            .as_bytes()
+            .chunks(1)
+            .flat_map(|chunk| parser.push_bytes(chunk))
+            .collect();
+        events.extend(parser.finish());
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[0]["session_id"], "first");
+        assert_eq!(events[1]["sequence_no"], 42);
+        assert_eq!(events[2]["sequence_no"], 7);
+
+        let mut parser = IncrementalSseParser::default();
+        let mut events =
+            parser.push_bytes(b"data: []\n\ndata: null\n\ndata: 5\n\ndata: {}\nevent: partial");
+        events.extend(parser.finish());
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[1]["event_type"], "message");
+    }
+
+    #[test]
     fn byte_boundaries() {
         let input=":ping\r\n\r\nid: 19\r\nevent: msg\r\ndata: {\"payload\":\r\ndata:  {\"text\":\"你好世界\"}}\r\n\r\ndata: garbage\n\nevent: WatchCursorOutOfRange\ndata: {}\n\ndata: {\"sequence_no\":22}";
         for size in [1, 5, 9, 512] {
@@ -221,7 +297,7 @@ mod tests {
     fn whitespace_and_wire() {
         let mut p = IncrementalSseParser::default();
         assert!(p.push_bytes(b":keepalive\n\ndata:  indented\n").is_empty());
-        assert_eq!(p.data, " indented");
+        assert_eq!(p.frame.data, " indented");
         assert_eq!(
             serde_json::to_value(SseChannelMessage::Open).unwrap(),
             json!({"kind":"open"})
