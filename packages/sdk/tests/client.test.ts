@@ -28,6 +28,28 @@ function createMockTransport() {
 }
 
 describe('WorkbenchClient', () => {
+  it('omits the active session when saving workspace memory and preserves session-scoped writes', async () => {
+    const { calls, transport } = createMockTransport();
+    const client = new WorkbenchClient(transport);
+    const memory = {
+      workspace_id: 'ws-1',
+      external_scope: 'project:demo',
+      title: 'Demo',
+      content: 'A workspace note',
+    };
+    const request = { ...memory, scope: 'WORKSPACE', session_id: 'session-1' };
+    await client.rememberMemory(request);
+    expect(calls[0]).toStrictEqual({
+      path: '/memories',
+      init: { method: 'POST', body: { ...memory, scope: 'WORKSPACE' } },
+    });
+    expect(request.session_id).toBe('session-1');
+
+    const session = { ...request, scope: 'SESSION' };
+    await client.rememberMemory(session);
+    expect(calls[1]?.init?.body).toStrictEqual(session);
+  });
+
   it('serializes wire-accurate paths, methods, queries, and bodies matching OpenAPI 3.1 contract', async () => {
     const { calls, transport } = createMockTransport();
     const client = new WorkbenchClient(transport);

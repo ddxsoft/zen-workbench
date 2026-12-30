@@ -384,7 +384,11 @@ export class WorkbenchClient {
   }
 
   rememberMemory(body: RememberMemoryRequest): Promise<MemoryItemResponse> {
-    return this.transport.fetchJson('/memories', { method: 'POST', body });
+    // v0.34.0 rejects a session ID on workspace-scoped writes, even when
+    // the caller has an active session in that workspace.
+    const payload = { ...body };
+    if (payload.scope === 'WORKSPACE') delete payload.session_id;
+    return this.transport.fetchJson('/memories', { method: 'POST', body: payload });
   }
 
   recallMemories(body: RecallMemoriesRequest): Promise<RecallMemoriesResponse> {
