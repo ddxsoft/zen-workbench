@@ -125,12 +125,18 @@ pub fn install(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         let rt = app.state::<AppRuntime>();
         loop {
             tokio::select! {
-            result=events.recv()=>match result{
-            Ok(event)=>{let _=app.emit_to("main","desktop://sidecar-status",event);},
-            Err(tokio::sync::broadcast::error::RecvError::Closed)=>break,
-            Err(tokio::sync::broadcast::error::RecvError::Lagged(_))=>{}
-            },
-            result=changes.changed()=>if result.is_err(){break;}
+                result = events.recv() => match result {
+                    Ok(event) => {
+                        let _ = app.emit_to("main", "desktop://sidecar-status", event);
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                },
+                result = changes.changed() => {
+                    if result.is_err() {
+                        break;
+                    }
+                }
             }
             if rt.is_quitting.load(Ordering::Acquire) {
                 break;
@@ -153,8 +159,8 @@ pub fn start_reaper(app: AppHandle) {
         let mut health = tokio::time::interval(Duration::from_secs(2));
         loop {
             tokio::select! {
-            _=idle.tick()=>rt.pool.reap_idle().await,
-            _=health.tick()=>rt.pool.reap_crashed().await,
+                _ = idle.tick() => rt.pool.reap_idle().await,
+                _ = health.tick() => rt.pool.reap_crashed().await,
             }
             if rt.is_quitting.load(Ordering::Acquire) {
                 break;

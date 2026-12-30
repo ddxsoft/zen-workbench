@@ -43,8 +43,31 @@ async fn server(dir: &Path, secret: &str, origin: bool) -> Server {
     } else {
         vec![]
     };
-    std::fs::write(profile.join("service.json"),json!({"auth":{"mode":"local_dev_single_user"},"local_workbench":{"enabled":true,"listen_address":"127.0.0.1:0","static_dir":"/fake","allowed_origins":origins}}).to_string()).unwrap();
-    std::fs::write(profile.join("runtime/workbench.json"),json!({"schema_version":"zen.workbench.runtime/v1","pid":std::process::id(),"listen_address":addr.to_string(),"base_url":format!("http://{addr}"),"allowed_origins":origins,"bootstrap_token":secret,"started_at":"now","static_ui_enabled":false}).to_string()).unwrap();
+    let service = json!({
+        "auth": {"mode": "local_dev_single_user"},
+        "local_workbench": {
+            "enabled": true,
+            "listen_address": "127.0.0.1:0",
+            "static_dir": "/fake",
+            "allowed_origins": origins
+        }
+    });
+    let discovery = json!({
+        "schema_version": "zen.workbench.runtime/v1",
+        "pid": std::process::id(),
+        "listen_address": addr.to_string(),
+        "base_url": format!("http://{addr}"),
+        "allowed_origins": origins,
+        "bootstrap_token": secret,
+        "started_at": "now",
+        "static_ui_enabled": false
+    });
+    std::fs::write(profile.join("service.json"), service.to_string()).unwrap();
+    std::fs::write(
+        profile.join("runtime/workbench.json"),
+        discovery.to_string(),
+    )
+    .unwrap();
     let unauthorized = Arc::new(AtomicBool::new(false));
     let denied = unauthorized.clone();
     let secret = secret.to_owned();
@@ -78,7 +101,13 @@ async fn server(dir: &Path, secret: &str, origin: bool) -> Server {
                     || !headers.contains(&format!("authorization: bearer {secret}\r\n"))
                 {
                     status = "401 Unauthorized";
-                    body=json!({"schema_version":"zen.workbench.error/v1","error":"workbench.unauthenticated","message":"expired","retryable":false}).to_string();
+                    body = json!({
+                        "schema_version": "zen.workbench.error/v1",
+                        "error": "workbench.unauthenticated",
+                        "message": "expired",
+                        "retryable": false
+                    })
+                    .to_string();
                 } else if origin != headers.contains("\r\norigin: tauri://localhost\r\n") {
                     status = "403 Forbidden";
                 } else {
@@ -102,13 +131,20 @@ async fn server(dir: &Path, secret: &str, origin: bool) -> Server {
                         "/leak" => body = json!({"data":secret}).to_string(),
                         "/events" | "/live" => {
                             ty = "text/event-stream";
-                            body="id: 8\ndata: {\"payload\":{\"text\":\"中文\"}}\n\nevent: WatchCursorOutOfRange\ndata: {}\n\n".to_string();
+                            body = concat!(
+                                "id: 8\ndata: {\"payload\":{\"text\":\"中文\"}}\n\n",
+                                "event: WatchCursorOutOfRange\ndata: {}\n\n"
+                            )
+                            .to_string();
                         }
                         _ => {}
                     }
                 }
                 let extra = if path == "/live" { 1000 } else { 0 };
-                let head=format!("HTTP/1.1 {status}\r\nContent-Type: {ty}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",body.len()+extra);
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {ty}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len() + extra
+                );
                 let _ = stream.write_all(head.as_bytes()).await;
                 if ty == "text/event-stream" {
                     for part in body.as_bytes().chunks(5) {
@@ -131,7 +167,17 @@ async fn server(dir: &Path, secret: &str, origin: bool) -> Server {
     }
 }
 fn fetch(id: &str, path: &str) -> WorkbenchFetchRequest {
-    serde_json::from_value(json!({"instance_id":id,"request_id":"req","path":path,"method":"GET","headers":{"Authorization":"forged","oRiGin":"forged","HOST":"forged","Cookie":"forged","X-Test":"ok"}})).unwrap()
+    serde_json::from_value(json!({
+        "instance_id": id,
+        "request_id": "req",
+        "path": path,
+        "method": "GET",
+        "headers": {
+            "Authorization": "forged", "oRiGin": "forged", "HOST": "forged",
+            "Cookie": "forged", "X-Test": "ok"
+        }
+    }))
+    .unwrap()
 }
 fn sse(id: &str, path: &str) -> WorkbenchOpenSseRequest {
     WorkbenchOpenSseRequest {

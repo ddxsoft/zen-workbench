@@ -266,9 +266,12 @@ pub async fn execute_workbench_fetch(
         false,
     );
     tokio::select! {
-    biased;
-    _=registration.token.cancelled()=>Err(cancelled()),
-    response=operation=>match response?{Reply::Json(json)=>Ok(json),_=>unreachable!()}
+        biased;
+        _ = registration.token.cancelled() => Err(cancelled()),
+        response = operation => match response? {
+            Reply::Json(json) => Ok(json),
+            Reply::Stream(..) => unreachable!(),
+        }
     }
 }
 pub async fn execute_workbench_abort_fetch(
@@ -390,9 +393,9 @@ pub async fn execute_workbench_open_sse(
     let pool = rt.pool.clone();
     tokio::spawn(async move {
         let result = tokio::select! {
-        biased;
-        _=registration.token.cancelled()=>return,
-        result=stream_events(&pool,&request,headers,&sink)=>result
+            biased;
+            _ = registration.token.cancelled() => return,
+            result = stream_events(&pool, &request, headers, &sink) => result,
         };
         let terminal = match result {
             Ok(msg) => msg,
@@ -725,9 +728,21 @@ mod tests {
     }
     #[test]
     fn frozen_requests() {
-        let r:WorkbenchFetchRequest=serde_json::from_str(r#"{"request_id":"r","instance_id":"ws_1","method":"POST","path":"/sessions","body":{"title":"Test"}}"#).unwrap();
+        let r: WorkbenchFetchRequest = serde_json::from_str(
+            r#"{
+            "request_id":"r", "instance_id":"ws_1", "method":"POST",
+            "path":"/sessions", "body":{"title":"Test"}
+        }"#,
+        )
+        .unwrap();
         assert_eq!(r.body.unwrap()["title"], "Test");
-        let s:WorkbenchOpenSseRequest=serde_json::from_str(r#"{"stream_id":"s","instance_id":"ws_1","path":"/sessions/abc/events","last_event_id":"23"}"#).unwrap();
+        let s: WorkbenchOpenSseRequest = serde_json::from_str(
+            r#"{
+            "stream_id":"s", "instance_id":"ws_1",
+            "path":"/sessions/abc/events", "last_event_id":"23"
+        }"#,
+        )
+        .unwrap();
         assert_eq!(s.last_event_id.as_deref(), Some("23"));
     }
 }

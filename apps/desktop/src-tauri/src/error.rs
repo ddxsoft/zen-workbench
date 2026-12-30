@@ -44,18 +44,33 @@ impl Serialize for DesktopError {
 
 macro_rules! codes {
     ($($name:ident => $retry:literal),* $(,)?) => {$(
-        pub fn $name(message:impl AsRef<str>)->Self {
-            Self{code:concat!("desktop.",stringify!($name)),message:redact_secrets(message.as_ref()),retryable:$retry,details:None}
+        pub fn $name(message: impl AsRef<str>) -> Self {
+            Self {
+                code: concat!("desktop.", stringify!($name)),
+                message: redact_secrets(message.as_ref()),
+                retryable: $retry,
+                details: None,
+            }
         }
     )*}
 }
 
 impl DesktopError {
     codes! {
-        team_enforced=>false,invalid_service_config=>false,local_workbench_disabled=>false,
-        non_loopback_config=>false,sidecar_missing=>false,discovery_invalid=>false,
-        discovery_oversized=>false,sidecar_start_timeout=>true,sidecar_exited=>true,
-        invalid_request=>false,io=>true,unavailable=>true,busy=>true,cancelled=>false,
+        team_enforced => false,
+        invalid_service_config => false,
+        local_workbench_disabled => false,
+        non_loopback_config => false,
+        sidecar_missing => false,
+        discovery_invalid => false,
+        discovery_oversized => false,
+        sidecar_start_timeout => true,
+        sidecar_exited => true,
+        invalid_request => false,
+        io => true,
+        unavailable => true,
+        busy => true,
+        cancelled => false,
     }
 
     pub fn details(mut self, value: impl AsRef<str>) -> Self {
@@ -87,13 +102,22 @@ mod tests {
         let v = serde_json::to_value(&err).unwrap();
         assert_eq!(
             v,
-            serde_json::json!({"code":"desktop.invalid_request","message":"Bearer [REDACTED] [REDACTED]","retryable":false,"details":"[REDACTED]"})
+            serde_json::json!({
+                "code": "desktop.invalid_request",
+                "message": "Bearer [REDACTED] [REDACTED]",
+                "retryable": false,
+                "details": "[REDACTED]"
+            })
         );
         assert!(!format!("{err:?}").contains(&token));
     }
     #[test]
     fn codes() {
-        macro_rules! check { ($($name:ident),*)=>{$(assert_eq!(DesktopError::$name("msg").code,concat!("desktop.",stringify!($name)));)*}; }
+        macro_rules! check {
+            ($($name:ident),*) => {$(
+                assert_eq!(DesktopError::$name("msg").code, concat!("desktop.", stringify!($name)));
+            )*};
+        }
         check!(
             team_enforced,
             invalid_service_config,

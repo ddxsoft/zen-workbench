@@ -272,7 +272,12 @@ mod tests {
 
     #[test]
     fn byte_boundaries() {
-        let input=":ping\r\n\r\nid: 19\r\nevent: msg\r\ndata: {\"payload\":\r\ndata:  {\"text\":\"你好世界\"}}\r\n\r\ndata: garbage\n\nevent: WatchCursorOutOfRange\ndata: {}\n\ndata: {\"sequence_no\":22}";
+        let input = concat!(
+            ":ping\r\n\r\nid: 19\r\nevent: msg\r\n",
+            "data: {\"payload\":\r\ndata:  {\"text\":\"你好世界\"}}\r\n\r\n",
+            "data: garbage\n\nevent: WatchCursorOutOfRange\ndata: {}\n\n",
+            "data: {\"sequence_no\":22}"
+        );
         for size in [1, 5, 9, 512] {
             let mut parser = IncrementalSseParser::default();
             let mut events: Vec<_> = input
@@ -287,7 +292,14 @@ mod tests {
             assert_eq!(events[0]["event_type"], "msg");
             assert_eq!(
                 events[1],
-                json!({"schema_version":"zen.workbench.events/v1","event_type":"WatchCursorOutOfRange","sequence_no":0,"session_id":"","recorded_at":"","payload":{}})
+                json!({
+                    "schema_version": "zen.workbench.events/v1",
+                    "event_type": "WatchCursorOutOfRange",
+                    "sequence_no": 0,
+                    "session_id": "",
+                    "recorded_at": "",
+                    "payload": {}
+                })
             );
             assert_eq!(events[2]["sequence_no"], 22);
             assert!(parser.finish().is_empty());

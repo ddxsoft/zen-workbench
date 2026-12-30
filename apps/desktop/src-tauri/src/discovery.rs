@@ -252,7 +252,16 @@ mod tests {
         let ws = tempfile::tempdir().unwrap();
         let path = ws.path().join(".zen-agent/runtime/workbench.json");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let val = json!({"schema_version":"zen.workbench.runtime/v1","listen_address":"127.0.0.1:1234","pid":42,"base_url":"http://127.0.0.1:1234","static_ui_enabled":false,"allowed_origins":["tauri://localhost"],"bootstrap_token":"aB".repeat(32),"started_at":"2026-12-30T00:00:00Z"});
+        let val = json!({
+            "schema_version": "zen.workbench.runtime/v1",
+            "listen_address": "127.0.0.1:1234",
+            "pid": 42,
+            "base_url": "http://127.0.0.1:1234",
+            "static_ui_enabled": false,
+            "allowed_origins": ["tauri://localhost"],
+            "bootstrap_token": "aB".repeat(32),
+            "started_at": "2026-12-30T00:00:00Z"
+        });
         fs::write(&path, val.to_string()).unwrap();
         (ws, path, val)
     }

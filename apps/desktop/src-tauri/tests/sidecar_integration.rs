@@ -27,7 +27,14 @@ fn ws(root: &Path, n: u8) -> PathBuf {
 fn external_profile(dir: &Path) -> PathBuf {
     let profile = dir.join(".zen-agent");
     fs::create_dir_all(&profile).unwrap();
-    fs::write(profile.join("service.json"),r#"{"auth":{"mode":"local_dev_single_user"},"local_workbench":{"enabled":true,"listen_address":"127.0.0.1:0","static_dir":"/fake","allowed_origins":[]}}"#).unwrap();
+    let service = serde_json::json!({
+        "auth": {"mode": "local_dev_single_user"},
+        "local_workbench": {
+            "enabled": true, "listen_address": "127.0.0.1:0",
+            "static_dir": "/fake", "allowed_origins": []
+        }
+    });
+    fs::write(profile.join("service.json"), service.to_string()).unwrap();
     profile
 }
 async fn external(dir: &Path) -> Child {
