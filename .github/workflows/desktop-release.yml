@@ -1,0 +1,213 @@
+name: Desktop release
+
+on:
+  workflow_dispatch:
+    inputs:
+      zen_agent_repo:
+        description: Repository containing the zen-personal release
+        type: string
+        required: true
+        default: ddxsoft/zen-agent
+      zen_agent_version:
+        description: Release tag
+        type: string
+        required: true
+        default: v0.34.0
+  push:
+    tags: ['desktop-v*']
+
+permissions:
+  contents: read
+
+env:
+  ZEN_AGENT_REPO: ${{ inputs.zen_agent_repo || 'ddxsoft/zen-agent' }}
+  ZEN_AGENT_VERSION: ${{ inputs.zen_agent_version || 'v0.34.0' }}
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  verify-workspace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      source: ${{ steps.engine.outputs.source }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: corepack enable pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm check:contract && pnpm typecheck && pnpm test && pnpm test:scripts
+      - name: Select a verified release or the pinned v0.34.0 source
+        id: engine
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import { appendFileSync } from 'node:fs';
+          const { ZEN_AGENT_REPO: repo, ZEN_AGENT_VERSION: version } = process.env;
+          let source = 'release';
+          if (repo === 'ddxsoft/zen-agent' && version === 'v0.34.0') {
+            const res = await fetch('https://api.github.com/repos/ddxsoft/zen-agent/releases/tags/v0.34.0');
+            if (res.status === 404) source = 'pinned';
+            else if (!res.ok) throw new Error('Release lookup failed: HTTP ' + res.status);
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, 'source=' + source + '\n');
+          JS
+
+  package-desktop:
+    needs: verify-workspace
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: win32
+            bundles: nsis,msi
+            extension: '.exe'
+          - os: macos-15
+            target: aarch64-apple-darwin
+            platform: darwin
+            bundles: dmg,app
+            extension: ''
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            platform: darwin
+            bundles: dmg,app
+            extension: ''
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      EXT: ${{ matrix.extension }}
+      BUNDLE_DIR: apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle
+      ZEN_DESKTOP_BIN: apps/desktop/src-tauri/binaries/zen-personal-${{ matrix.target }}${{ matrix.extension }}
+      SUMS: dist-checksums/${{ matrix.target }}-SHA256SUMS.txt
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Install locked JS dependencies and compile SDK and UI exports
+        run: |
+          corepack enable pnpm
+          pnpm install --frozen-lockfile
+          pnpm --filter @zen-agent/workbench-sdk build
+          pnpm --filter @zen-agent/workbench-ui build
+      - name: Configure Rust stable for the native target
+        run: |
+          rustup toolchain install stable --profile minimal --target "$TARGET" --no-self-update
+          rustup default stable
+          rustc -V
+          rustc -vV | grep -Fx "host: $TARGET"
+      - name: Stage the SHA-256 verified release binary
+        if: needs.verify-workspace.outputs.source == 'release'
+        env:
+          ZEN_AGENT_RELEASE_TOKEN: ${{ env.ZEN_AGENT_REPO == 'ddxsoft/zen-agent' && secrets.ZEN_AGENT_RELEASE_TOKEN || '' }}
+        run: |
+          pnpm stage:sidecar --source release --repo "$ZEN_AGENT_REPO" \
+            --version "$ZEN_AGENT_VERSION" --target "$TARGET"
+
+      # The public v0.34.0 tag predates release assets. Never fall back after
+      # a checksum error, a missing asset on an existing release, or a network error.
+      - name: Check out the pinned zen-agent v0.34.0 source
+        if: needs.verify-workspace.outputs.source == 'pinned'
+        uses: actions/checkout@v6
+        with:
+          repository: ddxsoft/zen-agent
+          ref: 5379909296a4f7df161d19e712b08bb8b99dc1cf
+          path: engine-source
+          persist-credentials: false
+      - name: Fetch locked engine dependencies
+        if: needs.verify-workspace.outputs.source == 'pinned'
+        env:
+          TAIYI_LLM_READ_TOKEN: ${{ secrets.TAIYI_LLM_READ_TOKEN }}
+          CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          if [[ -n "$TAIYI_LLM_READ_TOKEN" ]]; then
+            auth=$(printf 'x-access-token:%s' "$TAIYI_LLM_READ_TOKEN" | base64 | tr -d '\r\n')
+            echo "::add-mask::$auth"
+            export GIT_CONFIG_COUNT=1
+            export GIT_CONFIG_KEY_0='http.https://github.com/ddxsoft/taiyi-llm.git.extraHeader'
+            export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          elif ! git ls-remote https://github.com/ddxsoft/taiyi-llm.git HEAD >/dev/null 2>&1; then
+            echo "::error::The pinned engine needs a read-only TAIYI_LLM_READ_TOKEN for ddxsoft/taiyi-llm."
+            exit 1
+          fi
+          cargo fetch --locked --manifest-path engine-source/Cargo.toml --target "$TARGET"
+      - name: Compile and stage the pinned native engine
+        if: needs.verify-workspace.outputs.source == 'pinned'
+        run: |
+          cargo build --frozen --release --manifest-path engine-source/Cargo.toml \
+            -p zen-personal --target "$TARGET" --target-dir engine-target
+          pnpm stage:sidecar --source local --bin "engine-target/$TARGET/release/zen-personal$EXT" \
+            --version "$ZEN_AGENT_VERSION" --target "$TARGET"
+      - name: Verify engine and run unit and mock integration tests
+        run: |
+          pnpm stage:sidecar --verify --version "$ZEN_AGENT_VERSION" --target "$TARGET"
+          pnpm desktop:test:rust
+      - name: Run the five real-engine scenarios
+        env:
+          ZEN_DESKTOP_TEST_PERSONAL_BIN: ${{ env.ZEN_DESKTOP_BIN }}
+        run: pnpm desktop:smoke:real-sidecar
+      - name: Build native packages
+        env:
+          BUNDLES: ${{ matrix.bundles }}
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && env.ZEN_AGENT_REPO == 'ddxsoft/zen-agent' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_CERTIFICATE: ${{ runner.os == 'macOS' && env.ZEN_AGENT_REPO == 'ddxsoft/zen-agent' && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ runner.os == 'macOS' && env.ZEN_AGENT_REPO == 'ddxsoft/zen-agent' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_ID: ${{ runner.os == 'macOS' && env.ZEN_AGENT_REPO == 'ddxsoft/zen-agent' && secrets.APPLE_ID || '' }}
+          APPLE_PASSWORD: ${{ runner.os == 'macOS' && env.ZEN_AGENT_REPO == 'ddxsoft/zen-agent' && secrets.APPLE_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ runner.os == 'macOS' && env.ZEN_AGENT_REPO == 'ddxsoft/zen-agent' && secrets.APPLE_TEAM_ID || '' }}
+        run: |
+          for key in APPLE_SIGNING_IDENTITY APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            if [[ -z "${!key}" ]]; then unset "$key"; fi
+          done
+          if [[ "$RUNNER_OS" == macOS && -z "$APPLE_SIGNING_IDENTITY" ]]; then
+            echo "::notice::Using an ad-hoc signature for testing only."
+            export APPLE_SIGNING_IDENTITY=-
+          fi
+          pnpm --filter @zen-agent/workbench-desktop tauri build --target "$TARGET" --bundles "$BUNDLES"
+      - name: Extract NSIS and MSI and compare both installed engines
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Get-Item "$env:BUNDLE_DIR/nsis/*.exe"
+          $msi = Get-Item "$env:BUNDLE_DIR/msi/*.msi"
+          $nsisDir = Join-Path $env:RUNNER_TEMP 'unpacked-nsis'
+          $msiDir = Join-Path $env:RUNNER_TEMP 'unpacked-msi'
+          7z x -y "-o$nsisDir" $exe.FullName
+          if ($LASTEXITCODE) { throw "NSIS extraction failed" }
+          $argsList = '/a "{0}" /qn /norestart TARGETDIR="{1}"' -f $msi.FullName, $msiDir
+          $job = Start-Process msiexec.exe -ArgumentList $argsList -Wait -PassThru -WindowStyle Hidden
+          if ($job.ExitCode) { throw "MSI extraction failed with $($job.ExitCode)" }
+          node scripts/verify-desktop-bundle.mjs --platform win32 --bundle-dir $env:BUNDLE_DIR --checksums-out $env:SUMS --staged-sidecar $env:ZEN_DESKTOP_BIN --unpacked-dir $nsisDir --unpacked-dir $msiDir
+          if ($LASTEXITCODE) { throw "Bundle verification failed" }
+          Copy-Item -LiteralPath $exe.FullName,$msi.FullName -Destination dist-checksums
+      - name: Verify signed macOS bundles and preserve executable permissions
+        if: runner.os == 'macOS'
+        run: |
+          app="$BUNDLE_DIR/macos/Zen Workbench.app"
+          ditto -c -k --keepParent "$app" "$app.zip"
+          node scripts/verify-desktop-bundle.mjs --platform darwin --bundle-dir "$BUNDLE_DIR" \
+            --checksums-out "$SUMS" --require-signed
+          cp "$BUNDLE_DIR"/dmg/*.dmg "$app.zip" dist-checksums/
+      - name: Upload verified installers and SHA-256 checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: zen-workbench-${{ matrix.target }}
+          path: dist-checksums/
+          if-no-files-found: error
+          compression-level: 0
