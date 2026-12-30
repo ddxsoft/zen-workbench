@@ -24,6 +24,7 @@ function requireFile(path) {
 }
 
 function matches(dir, extension) {
+  if (!existsSync(dir)) return [];
   return readdirSync(dir).filter((name) => name.toLowerCase().endsWith(extension))
     .sort().map((name) => join(dir, name));
 }

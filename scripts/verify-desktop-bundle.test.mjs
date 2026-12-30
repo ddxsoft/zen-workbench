@@ -135,7 +135,9 @@ test('requires DMG, app and a nonempty executable personal engine and audits the
   const verify = () => verifyPlatformBundles({ bundleDir, platform: 'darwin' });
   assert.throws(verify, /dmg/i);
   put(join(bundleDir, 'dmg/Zen Workbench.dmg'));
-  assert.throws(verify, /app/i);
+  assert.throws(verify, { message: 'Missing macOS .app' });
+  mkdirSync(join(bundleDir, 'macos'));
+  assert.throws(verify, { message: 'Missing macOS .app' });
   const { dmg, app, sidecar } = mac(bundleDir);
   assert.deepEqual(verify(), [dmg]);
   put(app + '.zip');
