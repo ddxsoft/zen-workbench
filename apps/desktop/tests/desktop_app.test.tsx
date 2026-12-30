@@ -595,4 +595,23 @@ describe('DesktopApp with the shared workbench', () => {
     expect([...native.listeners.values()].every((listeners) => !listeners.size)).toBe(true);
     expect(useWorkbenchStore.getState().client).toBeNull();
   });
+
+  it('preserves early listener failures and retries only missing subscriptions', async () => {
+    const native = host();
+    const listen = vi.fn(native.bridge.onSidecarStatus)
+      .mockRejectedValueOnce(new Error('Status listener unavailable'));
+    const open = vi.fn(native.bridge.onRequestOpenFolder);
+    native.bridge.onSidecarStatus = listen;
+    native.bridge.onRequestOpenFolder = open;
+    await launch(native);
+    const live = [...native.streams.keys()];
+    expect(screen.queryByRole('alert')).toHaveTextContent('Status listener unavailable');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry desktop events' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(listen).toHaveBeenCalledTimes(2);
+    expect(open).toHaveBeenCalledOnce();
+    expect([...native.streams.keys()]).toEqual(live);
+    act(() => native.status('ws_alpha', 'crashed'));
+    await screen.findByTestId('desktop-error-view');
+  });
 });

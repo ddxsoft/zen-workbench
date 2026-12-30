@@ -26,6 +26,9 @@ type Request =
   | { kind: 'open'; path: string }
   | { kind: 'switch' | 'restart'; instanceId: string };
 
+type ListenerIssue = { message: string; retry: () => void };
+type Subscribe = () => Promise<UnlistenFn>;
+
 type ReadyView = {
   phase: 'ready';
   epoch: number;
@@ -305,31 +308,50 @@ function createSession(bridge: DesktopHostBridge, publish: (view: View) => void)
     if (view.phase === 'ready') show({ ...view, workspace });
   }
 
-  function start() {
+  function start(report: (issue: ListenerIssue | null) => void) {
     let disposed = false;
     const stops: UnlistenFn[] = [];
-    function subscribe(pending: Promise<UnlistenFn>) {
-      void pending.then((stop) => {
-        if (disposed) stop();
+    const failed = new Set<Subscribe>();
+    async function unsubscribe(stop: UnlistenFn) {
+      try {
+        await stop();
+      } catch {
+        // The webview can already be gone. Disposed handlers ignore late events.
+      }
+    }
+    function retry() {
+      if (disposed) return;
+      report(null);
+      const missing = [...failed];
+      failed.clear();
+      for (const register of missing) void subscribe(register);
+    }
+    async function subscribe(register: Subscribe) {
+      try {
+        const stop = await register();
+        if (disposed) void unsubscribe(stop);
         else stops.push(stop);
-      }).catch((err) => {
-        if (!disposed) useWorkbenchStore.setState({ bannerError: normalizeDesktopError(err).message });
-      });
+      } catch (err) {
+        if (disposed) return;
+        failed.add(register);
+        report({ message: normalizeDesktopError(err).message, retry });
+      }
     }
     // StrictMode replays setup/cleanup synchronously. Start IPC only for the
     // surviving mount, and dispose listeners that finish registering late.
     queueMicrotask(() => {
       if (disposed) return;
-      subscribe(bridge.onSidecarStatus((event) => { if (!disposed) void onStatus(event); }));
-      subscribe(bridge.onRequestOpenFolder(() => { if (!disposed) void openFolder(); }));
-      subscribe(bridge.onRequestSwitchWorkspace((id) => { if (!disposed) void select(id); }));
+      report(null);
+      void subscribe(() => bridge.onSidecarStatus((event) => { if (!disposed) void onStatus(event); }));
+      void subscribe(() => bridge.onRequestOpenFolder(() => { if (!disposed) void openFolder(); }));
+      void subscribe(() => bridge.onRequestSwitchWorkspace((id) => { if (!disposed) void select(id); }));
       void run({ kind: 'bootstrap' });
     });
     return () => {
       disposed = true;
       ++epoch;
       retireCurrentTransport();
-      for (const stop of stops) stop();
+      for (const stop of stops) void unsubscribe(stop);
     };
   }
 
@@ -373,10 +395,11 @@ function ReadyWorkbench({ view, session }: { view: ReadyView; session: Session }
 
 export function DesktopApp({ bridge }: { bridge: DesktopHostBridge }) {
   const [view, setView] = useState<View>({ phase: 'bootstrapping' });
+  const [listenerIssue, setListenerIssue] = useState<ListenerIssue | null>(null);
   const session = useMemo(() => createSession(bridge, setView), [bridge]);
   const connected = useWorkbenchStore((s) => s.connected);
 
-  useEffect(() => session.start(), [session]);
+  useEffect(() => session.start(setListenerIssue), [session]);
   useEffect(() => {
     if (view.phase === 'ready' && !connected) session.disconnect(view.epoch);
   }, [view, connected, session]);
@@ -384,7 +407,19 @@ export function DesktopApp({ bridge }: { bridge: DesktopHostBridge }) {
   if (view.phase === 'bootstrapping') return <DesktopLoadingView />;
   if (view.phase === 'switching') return <DesktopLoadingView label={view.label} path={view.path} />;
   if (view.phase === 'ready' && connected) {
-    return <ReadyWorkbench key={view.epoch} view={view} session={session} />;
+    return (
+      <>
+        <ReadyWorkbench key={view.epoch} view={view} session={session} />
+        {listenerIssue && (
+          <div role="alert" className="fixed top-14 right-4 z-40 max-w-sm rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 shadow-sm">
+            <p className="[overflow-wrap:anywhere]">{listenerIssue.message}</p>
+            <button type="button" className="mt-2 font-medium underline" onClick={listenerIssue.retry}>
+              Retry desktop events
+            </button>
+          </div>
+        )}
+      </>
+    );
   }
 
   // Gate the shared unlock view in render, including the frame before the
