@@ -1,0 +1,333 @@
+use crate::{
+    error::{DesktopError, DesktopResult},
+    state::save_json_atomic,
+};
+use serde_json::{json, Value};
+use std::{
+    fs,
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+pub fn profile_dir_for_workspace(ws: &Path) -> PathBuf {
+    ws.join(".zen-agent")
+}
+pub fn service_json_path(ws: &Path) -> PathBuf {
+    profile_dir_for_workspace(ws).join("service.json")
+}
+
+fn resolve_dir(custom: Option<PathBuf>, home: Option<PathBuf>) -> DesktopResult<PathBuf> {
+    let path = custom
+        .or_else(|| home.map(|h| h.join("ZenWorkspace")))
+        .ok_or_else(|| DesktopError::io("Cannot locate home directory"))?;
+    fs::create_dir_all(&path)?;
+    Ok(path)
+}
+pub fn resolve_default_workspace_dir() -> DesktopResult<PathBuf> {
+    resolve_dir(
+        std::env::var_os("ZEN_DESKTOP_DEFAULT_WORKSPACE")
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from),
+        dirs::home_dir(),
+    )
+}
+
+pub(crate) fn is_link(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes()
+            & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
+            != 0
+    }
+    #[cfg(unix)]
+    {
+        meta.file_type().is_symlink()
+    }
+}
+
+fn check_file(path: &Path, dir: bool) -> DesktopResult<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if !is_link(&meta) && (if dir { meta.is_dir() } else { meta.is_file() }) => {
+            Ok(true)
+        }
+        Ok(_) => Err(DesktopError::invalid_service_config(
+            "Invalid profile file or linked directory",
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn check_address(address: Option<&Value>) -> DesktopResult<()> {
+    if let Some(value) = address {
+        let addr = value.as_str().and_then(|s| s.parse::<SocketAddr>().ok());
+        if !addr.is_some_and(|a| a.ip() == Ipv4Addr::LOCALHOST || a.ip() == Ipv6Addr::LOCALHOST) {
+            return Err(DesktopError::non_loopback_config(
+                "Expected a loopback socket address",
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub fn validate_and_prepare_service_json(path: &Path) -> DesktopResult<bool> {
+    let invalid = || {
+        DesktopError::invalid_service_config(format!(
+            "Invalid service configuration: {}",
+            path.display()
+        ))
+    };
+    check_file(path, false)?;
+    let mut doc: Value = serde_json::from_slice(&fs::read(path)?).map_err(|_| invalid())?;
+    if !doc.is_object() {
+        return Err(invalid());
+    }
+    if doc["auth"]["mode"] != "local_dev_single_user" || !doc["feishu"].is_null() {
+        return Err(DesktopError::team_enforced(
+            "Workspace requires a local single-user profile without Feishu",
+        ));
+    }
+    check_address(doc.get("bind_address"))?;
+    let old = doc.get("local_workbench").cloned().unwrap_or(Value::Null);
+    let mut block = if old.is_null() {
+        json!({})
+    } else {
+        old.clone()
+    };
+    let obj = block.as_object_mut().ok_or_else(invalid)?;
+    if obj.keys().any(|k| {
+        !matches!(
+            k.as_str(),
+            "enabled" | "listen_address" | "allowed_origins" | "static_dir" | "max_sse_connections"
+        )
+    }) {
+        return Err(invalid());
+    }
+    check_address(obj.get("listen_address"))?;
+    match obj.get("enabled") {
+        Some(Value::Bool(false)) => {
+            return Err(DesktopError::local_workbench_disabled(
+                "Local workbench explicitly disabled",
+            ))
+        }
+        Some(Value::Bool(true)) | None => {}
+        _ => return Err(invalid()),
+    }
+    if obj
+        .get("max_sse_connections")
+        .is_some_and(|v| !v.as_u64().is_some_and(|n| (1..=16).contains(&n)))
+    {
+        return Err(invalid());
+    }
+    let has_static = match obj.get("static_dir") {
+        None | Some(Value::Null) => false,
+        Some(Value::String(s)) if !s.trim().is_empty() => true,
+        _ => return Err(invalid()),
+    };
+    let has_origins = match obj.get("allowed_origins") {
+        None => false,
+        Some(Value::Array(list))
+            if list.len() <= 16
+                && list.iter().all(|v| {
+                    v.as_str()
+                        .is_some_and(|s| !s.trim().is_empty() && !s.contains('*'))
+                }) =>
+        {
+            !list.is_empty()
+        }
+        _ => return Err(invalid()),
+    };
+    obj.entry("enabled").or_insert(json!(true));
+    obj.entry("listen_address").or_insert(json!("127.0.0.1:0"));
+    if !has_static && !has_origins {
+        obj.insert("allowed_origins".into(), json!(["tauri://localhost"]));
+    }
+    if old == block {
+        return Ok(false);
+    }
+    doc["local_workbench"] = block;
+    save_json_atomic(path, &doc)?;
+    Ok(true)
+}
+
+pub fn ensure_workspace_profile_ready(ws: &Path, bin: &Path) -> DesktopResult<PathBuf> {
+    if !ws.is_dir() {
+        return Err(DesktopError::invalid_request(
+            "Workspace must be a directory",
+        ));
+    }
+    let dir = profile_dir_for_workspace(ws);
+    let path = service_json_path(ws);
+    check_file(&dir, true)?;
+    check_file(&dir.join("runtime"), true)?;
+    if !check_file(&path, false)? {
+        if !bin.is_file() {
+            return Err(DesktopError::sidecar_missing("Missing zen-personal binary"));
+        }
+        let init = |flag: bool| {
+            let mut cmd = Command::new(bin);
+            cmd.arg("init-profile").arg("--root-dir").arg(ws);
+            if flag {
+                cmd.arg("--enable-local-workbench");
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+            }
+            cmd.output()
+        };
+        let mut out = init(true)?;
+        if !out.status.success() {
+            let text = String::from_utf8_lossy(&out.stderr).to_ascii_lowercase();
+            if text.contains("--enable-local-workbench")
+                && ["unexpected argument", "unknown", "unrecognized"]
+                    .iter()
+                    .any(|s| text.contains(s))
+            {
+                out = init(false)?;
+            }
+        }
+        if !out.status.success() {
+            return Err(
+                DesktopError::sidecar_exited("Profile initialization failed")
+                    .details(String::from_utf8_lossy(&out.stderr)),
+            );
+        }
+    }
+    validate_and_prepare_service_json(&path)?;
+    Ok(dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn defaults() {
+        let root = tempfile::tempdir().unwrap();
+        let custom = root.path().join("other");
+        assert_eq!(resolve_dir(Some(custom.clone()), None).unwrap(), custom);
+        assert!(custom.is_dir());
+        let home = resolve_dir(None, Some(root.path().into())).unwrap();
+        assert_eq!(home, root.path().join("ZenWorkspace"));
+        assert!(home.is_dir());
+    }
+    fn valid() -> Value {
+        json!({"auth":{"mode":"local_dev_single_user"},"feishu":null,"storage":{"provider":[1,"unchanged"]},"semantic_memory":true})
+    }
+    #[test]
+    fn reject_without_overwriting() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("service.json");
+        let reject = |text: &str, code: &str| {
+            fs::write(&path, text).unwrap();
+            assert_eq!(
+                validate_and_prepare_service_json(&path).unwrap_err().code,
+                code
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        };
+        for text in ["{", "[]", "null"] {
+            reject(text, "desktop.invalid_service_config");
+        }
+        for text in [
+            "{}",
+            r#"{"auth":{"mode":"team_enforced"}}"#,
+            r#"{"auth":{"mode":"unknown_mode"}}"#,
+        ] {
+            reject(text, "desktop.team_enforced");
+        }
+        for (patch, code) in [
+            (
+                json!({"feishu":{"app_id":"cli_x"}}),
+                "desktop.team_enforced",
+            ),
+            (
+                json!({"bind_address":"0.0.0.0:50051"}),
+                "desktop.non_loopback_config",
+            ),
+            (
+                json!({"bind_address":"192.168.1.5:50051"}),
+                "desktop.non_loopback_config",
+            ),
+            (
+                json!({"local_workbench":{"listen_address":"[::]:0"}}),
+                "desktop.non_loopback_config",
+            ),
+            (
+                json!({"local_workbench":{"enabled":false}}),
+                "desktop.local_workbench_disabled",
+            ),
+            (
+                json!({"local_workbench":{"enabled":"false"}}),
+                "desktop.invalid_service_config",
+            ),
+            (
+                json!({"local_workbench":{"allowed_origins":"bad"}}),
+                "desktop.invalid_service_config",
+            ),
+            (
+                json!({"local_workbench":{"unexpected":true}}),
+                "desktop.invalid_service_config",
+            ),
+        ] {
+            let mut doc = valid();
+            doc.as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            reject(&doc.to_string(), code);
+        }
+    }
+    #[test]
+    fn patch_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("service.json");
+        for block in [
+            None,
+            Some(
+                json!({"enabled":true,"listen_address":"127.0.0.1:0","allowed_origins":[],"static_dir":null}),
+            ),
+            Some(json!({})),
+        ] {
+            let mut doc = valid();
+            if let Some(b) = block {
+                doc["local_workbench"] = b;
+            }
+            fs::write(&path, doc.to_string()).unwrap();
+            assert!(validate_and_prepare_service_json(&path).unwrap());
+            let bytes = fs::read(&path).unwrap();
+            let mut result: Value = serde_json::from_slice(&bytes).unwrap();
+            let block = result
+                .as_object_mut()
+                .unwrap()
+                .remove("local_workbench")
+                .unwrap();
+            assert_eq!(result, valid());
+            assert_eq!(block["allowed_origins"], json!(["tauri://localhost"]));
+            assert_eq!(block["enabled"], true);
+            assert_eq!(block["listen_address"], "127.0.0.1:0");
+            assert!(!validate_and_prepare_service_json(&path).unwrap());
+            assert_eq!(bytes, fs::read(&path).unwrap());
+        }
+    }
+    #[test]
+    fn preserve_existing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("service.json");
+        for block in [
+            json!({"enabled":true,"listen_address":"127.0.0.1:0","static_dir":"/some/dist"}),
+            json!({"enabled":true,"listen_address":"[::1]:0","allowed_origins":["https://localhost"]}),
+        ] {
+            let mut doc = valid();
+            doc["local_workbench"] = block;
+            let text = doc.to_string();
+            fs::write(&path, &text).unwrap();
+            assert!(!validate_and_prepare_service_json(&path).unwrap());
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        }
+    }
+}
