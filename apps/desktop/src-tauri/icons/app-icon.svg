@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Zen Workbench</title>
+  <defs>
+    <radialGradient id="slate" cx="20%" cy="0%" r="92%">
+      <stop stop-color="#1e3546"/>
+      <stop offset="1" stop-color="#0f172a"/>
+    </radialGradient>
+    <linearGradient id="mint" x2="0" y2="1">
+      <stop stop-color="#a7f3d0"/>
+      <stop offset="1" stop-color="#5eead4"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="232" fill="url(#slate)"/>
+  <rect x="6" y="6" width="1012" height="1012" rx="226" fill="none" stroke="#fff" stroke-opacity=".09" stroke-width="12"/>
+  <path fill="url(#mint)" d="M256 224h472a72 72 0 0 1 51 123L470 656h130v144H296a72 72 0 0 1-51-123l309-309H224V256a32 32 0 0 1 32-32Z"/>
+  <rect x="656" y="656" width="144" height="144" rx="32" fill="#5eead4"/>
+</svg>
