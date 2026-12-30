@@ -370,6 +370,7 @@ async fn desktop_dtos_never_expose_credentials_and_remove_only_records() {
     let ready = execute_desktop_switch_workspace(&rt, id.clone())
         .await
         .unwrap();
+    assert_eq!(ready.recent_workspaces.len(), 2);
     let list = execute_desktop_list_workspaces(&rt).await.unwrap();
     assert_eq!(list.recent_workspaces.len(), 2);
     assert_eq!(list.active_instance_id, Some(id.clone()));
@@ -622,4 +623,103 @@ fn relative_profile_root_is_resolved_once() {
     assert!(profile.join("service.json").is_file());
     assert!(root.path().join(".zen-agent/service.json").is_file());
     assert!(!root.path().join(relative).exists());
+}
+
+#[tokio::test]
+async fn backend_cancellation_sends_closed_to_stream() {
+    let root = tempfile::tempdir().unwrap();
+    let rt = runtime(root.path());
+    let _backend = server(root.path(), &"d".repeat(64), true).await;
+    let id = open(&rt, root.path()).await;
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    execute_workbench_open_sse(&rt, sse(&id, "/live"), tx)
+        .await
+        .unwrap();
+    assert_eq!(
+        timeout(Duration::from_secs(2), rx.recv()).await.unwrap(),
+        Some(Msg::Open)
+    );
+    rt.sse_registry.cancel_for_instance(&id);
+    assert_eq!(
+        timeout(Duration::from_secs(2), rx.recv()).await.unwrap(),
+        Some(Msg::Closed)
+    );
+    assert_eq!(
+        timeout(Duration::from_secs(2), rx.recv()).await.unwrap(),
+        None
+    );
+    assert_eq!(rt.sse_registry.count(&id), 0);
+    rt.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn external_attach_and_refresh_preserve_service_json_without_listen_address() {
+    let root = tempfile::tempdir().unwrap();
+    let rt = runtime(root.path());
+    let old = server(root.path(), &"a".repeat(64), false).await;
+    let service = root.path().join(".zen-agent/service.json");
+    let raw = json!({
+        "auth": {"mode": "local_dev_single_user"},
+        "local_workbench": {
+            "enabled": true,
+            "static_dir": "/fake"
+        }
+    })
+    .to_string();
+    std::fs::write(&service, &raw).unwrap();
+
+    let id = open(&rt, root.path()).await;
+    assert_eq!(std::fs::read_to_string(&service).unwrap(), raw);
+
+    // 401 refresh + external restart succeed without mutating service.json.
+    old.unauthorized.store(true, Ordering::Release);
+    let _new = server(root.path(), &"b".repeat(64), false).await;
+    std::fs::write(&service, &raw).unwrap();
+    let res = execute_workbench_fetch(&rt, fetch(&id, "/sessions"))
+        .await
+        .unwrap();
+    assert_eq!(res.status, 200);
+    assert_eq!(std::fs::read_to_string(&service).unwrap(), raw);
+
+    execute_desktop_restart_workspace(&rt, id).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&service).unwrap(), raw);
+    rt.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn list_workspaces_does_not_block_during_slow_workspace_startup() {
+    let root = tempfile::tempdir().unwrap();
+    let rt = runtime(root.path());
+    let running = root.path().join("running");
+    let blocked = root.path().join("blocked");
+    std::fs::create_dir(&running).unwrap();
+    std::fs::create_dir(&blocked).unwrap();
+    std::fs::write(blocked.join("stall"), "").unwrap();
+
+    open(&rt, &running).await;
+
+    let list_while_starting = async {
+        timeout(Duration::from_secs(5), async {
+            while !blocked.join("init.pid").exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let listed = timeout(
+            Duration::from_millis(300),
+            execute_desktop_list_workspaces(&rt),
+        )
+        .await
+        .expect("list_workspaces blocked behind slow startup")
+        .unwrap();
+        assert_eq!(listed.recent_workspaces.len(), 1);
+        rt.shutdown().await.unwrap();
+    };
+
+    let (open_res, _) = tokio::join!(
+        execute_desktop_open_workspace(&rt, blocked.to_string_lossy().into_owned()),
+        list_while_starting
+    );
+    assert_eq!(open_res.err().unwrap().code, "desktop.cancelled");
 }

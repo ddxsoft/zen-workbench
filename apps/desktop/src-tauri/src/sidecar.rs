@@ -187,6 +187,15 @@ fn task_idle(session: &Value) -> Option<bool> {
     )
 }
 
+fn program_run_idle(item: &Value) -> bool {
+    item["state"].as_str().is_some_and(|s| {
+        matches!(
+            s.to_ascii_lowercase().as_str(),
+            "finished" | "completed" | "failed" | "canceled" | "cancelled" | "timed_out" | "aborted"
+        )
+    })
+}
+
 impl SidecarPool {
     pub fn new(bin: PathBuf, max: usize, sse_registry: Arc<SseRegistry>) -> DesktopResult<Self> {
         let max = max.clamp(MIN_MANAGED_SIDECARS, MAX_MANAGED_SIDECARS);
@@ -439,8 +448,12 @@ impl SidecarPool {
             self.notify(&slot, "ready", None).await;
             return Ok(slot);
         }
-        let profile = prepare_profile(&ws, &self.bin, &self.shutdown).await?;
         if let Some(existing) = existing {
+            if existing.mode == SidecarMode::AttachedExternal {
+                crate::profile::validate_existing_profile(&ws)?;
+            } else {
+                prepare_profile(&ws, &self.bin, &self.shutdown).await?;
+            }
             let healthy = !restart
                 && discovery.as_ref().is_some_and(|d| {
                     d.pid == existing.pid
@@ -476,6 +489,35 @@ impl SidecarPool {
             }
             self.remove(&id).await;
         }
+        // Prefer read-only attachment when an external engine is already alive,
+        // without mutating the external user's service.json.
+        if !restart {
+            if let Some(doc) = discovery {
+                if crate::profile::validate_external_profile_read_only(&ws)? {
+                    if let Some(mut connection) =
+                        self.probe(&ws, doc, SidecarMode::AttachedExternal).await
+                    {
+                        connection.epoch = self.next_epoch.fetch_add(1, Ordering::Relaxed);
+                        {
+                            let mut slots = self.slots.lock().await;
+                            slots.insert(
+                                id.clone(),
+                                SidecarSlot {
+                                    first_epoch: connection.epoch,
+                                    connection: connection.clone(),
+                                    ownership: SidecarOwnership::AttachedExternal,
+                                    last_used: Instant::now(),
+                                },
+                            );
+                            *self.active_instance_id.write().await = Some(id);
+                        }
+                        self.notify(&connection, "ready", None).await;
+                        return Ok(connection);
+                    }
+                }
+            }
+        }
+        let profile = prepare_profile(&ws, &self.bin, &self.shutdown).await?;
         let (mut connection, ownership) = self.start(&ws, &profile).await?;
         connection.epoch = self.next_epoch.fetch_add(1, Ordering::Relaxed);
         {
@@ -576,11 +618,10 @@ impl SidecarPool {
             tokio::join!(sessions, self.get_json(slot, "/programs/runs?limit=10"));
         Some(
             sessions.ok()?.into_iter().all(|idle| idle)
-                && programs?["items"].as_array()?.iter().all(|item| {
-                    item["state"]
-                        .as_str()
-                        .is_some_and(|s| s.eq_ignore_ascii_case("finished"))
-                }),
+                && programs?["items"]
+                    .as_array()?
+                    .iter()
+                    .all(program_run_idle),
         )
     }
     pub async fn probe_slot_busy(&self, slot: &SlotSnapshot) -> bool {
@@ -709,5 +750,37 @@ impl SidecarPool {
         let slots = std::mem::take(&mut *self.slots.lock().await);
         futures_util::future::join_all(slots.into_values().map(SidecarSlot::stop)).await;
         *self.active_instance_id.write().await = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn program_run_terminal_states_are_idle() {
+        for state in [
+            "finished",
+            "FINISHED",
+            "completed",
+            "failed",
+            "canceled",
+            "cancelled",
+            "timed_out",
+            "aborted",
+        ] {
+            assert!(
+                program_run_idle(&json!({"state": state})),
+                "expected terminal state {state} to be idle"
+            );
+        }
+        for state in ["running", "queued", "pending", "executing", "waiting", ""] {
+            assert!(
+                !program_run_idle(&json!({"state": state})),
+                "expected active/unknown state {state} to be busy"
+            );
+        }
+        assert!(!program_run_idle(&json!({})));
     }
 }

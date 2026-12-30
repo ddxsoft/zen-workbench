@@ -394,12 +394,12 @@ pub async fn execute_workbench_open_sse(
     tokio::spawn(async move {
         let result = tokio::select! {
             biased;
-            _ = registration.token.cancelled() => return,
+            _ = registration.token.cancelled() => Ok(SseChannelMessage::Closed),
             result = stream_events(&pool, &request, headers, &sink) => result,
         };
         let terminal = match result {
             Ok(msg) => msg,
-            Err(e) if e.code == "desktop.cancelled" => return,
+            Err(e) if e.code == "desktop.cancelled" => SseChannelMessage::Closed,
             Err(e) => SseChannelMessage::Error {
                 status: 503,
                 code: "workbench.unavailable".into(),
@@ -425,6 +425,7 @@ pub struct WorkspaceReadyPayload {
     pub path: String,
     pub workspace_id: String,
     pub mode: SidecarMode,
+    pub recent_workspaces: Vec<RecentWorkspaceDto>,
     pub sidecar_summary: SidecarSummaryDto,
 }
 #[derive(Clone, Serialize)]
@@ -502,43 +503,48 @@ impl AppRuntime {
         self.shutdown_complete.store(true, Ordering::SeqCst);
         result
     }
-    async fn activate(
-        &self,
-        desktop: &mut DesktopState,
-        path: &Path,
-        restart: bool,
-    ) -> DesktopResult<WorkspaceReadyPayload> {
+    async fn activate(&self, path: &Path, restart: bool) -> DesktopResult<WorkspaceReadyPayload> {
         self.check_running()?;
         let slot = if restart {
             self.pool.restart_workspace(path).await?
         } else {
             self.pool.ensure_workspace(path).await?
         };
-        desktop.record_workspace_opened(&slot.workspace_path);
-        self.state_store.lock().await.save_atomic(desktop)?;
+        let records = {
+            let mut desktop = self.desktop.lock().await;
+            self.check_running()?;
+            desktop.record_workspace_opened(&slot.workspace_path);
+            self.state_store.lock().await.save_atomic(&desktop)?;
+            desktop.recent_workspaces.clone()
+        };
         self.changed.send_replace(());
+        let list = self.list_records(records).await;
         Ok(WorkspaceReadyPayload {
             instance_id: slot.instance_id,
             label: workspace_label(&slot.workspace_path),
             path: slot.workspace_path.to_string_lossy().into_owned(),
             mode: slot.mode,
             workspace_id: slot.workspace_id,
-            sidecar_summary: self.pool.summary().await,
+            recent_workspaces: list.recent_workspaces,
+            sidecar_summary: list.sidecar_summary,
         })
     }
-    async fn list(&self, desktop: &DesktopState) -> WorkspaceListPayload {
+    async fn list_records(
+        &self,
+        records: Vec<crate::state::RecentWorkspaceRecord>,
+    ) -> WorkspaceListPayload {
         let mut recent_workspaces = vec![];
-        for r in &desktop.recent_workspaces {
+        for r in records {
             let mode = self
                 .pool
                 .snapshot(&r.instance_id)
                 .await
                 .map_or(SidecarMode::Stopped, |s| s.mode);
             recent_workspaces.push(RecentWorkspaceDto {
-                instance_id: r.instance_id.clone(),
-                label: r.label.clone(),
-                path: r.path.clone(),
-                last_opened_at: r.last_opened_at.clone(),
+                instance_id: r.instance_id,
+                label: r.label,
+                path: r.path,
+                last_opened_at: r.last_opened_at,
                 mode,
             });
         }
@@ -550,39 +556,42 @@ impl AppRuntime {
         }
     }
     async fn select(&self, id: &str, restart: bool) -> DesktopResult<WorkspaceReadyPayload> {
-        let mut desktop = self.desktop.lock().await;
-        let path = desktop
-            .recent_workspaces
-            .iter()
-            .find(|r| r.instance_id == id)
-            .map(|r| PathBuf::from(&r.path))
-            .ok_or_else(|| DesktopError::invalid_request("Unknown workspace"))?;
+        let path = {
+            let desktop = self.desktop.lock().await;
+            desktop
+                .recent_workspaces
+                .iter()
+                .find(|r| r.instance_id == id)
+                .map(|r| PathBuf::from(&r.path))
+                .ok_or_else(|| DesktopError::invalid_request("Unknown workspace"))?
+        };
         if compute_instance_id(&dunce::canonicalize(&path)?) != id {
             return Err(DesktopError::invalid_request("Workspace identity changed"));
         }
-        self.activate(&mut desktop, &path, restart).await
+        self.activate(&path, restart).await
     }
 }
 pub async fn execute_desktop_bootstrap(rt: &AppRuntime) -> DesktopResult<DesktopBootstrapPayload> {
-    let mut desktop = rt.desktop.lock().await;
-    let path = match desktop.last_workspace_path.as_deref().map(PathBuf::from) {
+    let last_path = {
+        let desktop = rt.desktop.lock().await;
+        desktop.last_workspace_path.as_deref().map(PathBuf::from)
+    };
+    let path = match last_path {
         Some(p) if p.is_dir() => p,
         _ => resolve_default_workspace_dir()?,
     };
-    let active_workspace = rt.activate(&mut desktop, &path, false).await?;
-    let list = rt.list(&desktop).await;
+    let active_workspace = rt.activate(&path, false).await?;
     Ok(DesktopBootstrapPayload {
+        recent_workspaces: active_workspace.recent_workspaces.clone(),
+        sidecar_summary: active_workspace.sidecar_summary.clone(),
         active_workspace,
-        recent_workspaces: list.recent_workspaces,
-        sidecar_summary: list.sidecar_summary,
     })
 }
 pub async fn execute_desktop_open_workspace(
     rt: &AppRuntime,
     path: String,
 ) -> DesktopResult<WorkspaceReadyPayload> {
-    let mut desktop = rt.desktop.lock().await;
-    rt.activate(&mut desktop, Path::new(&path), false).await
+    rt.activate(Path::new(&path), false).await
 }
 pub async fn execute_desktop_switch_workspace(
     rt: &AppRuntime,
@@ -599,20 +608,26 @@ pub async fn execute_desktop_restart_workspace(
 pub async fn execute_desktop_list_workspaces(
     rt: &AppRuntime,
 ) -> DesktopResult<WorkspaceListPayload> {
-    let desktop = rt.desktop.lock().await;
-    Ok(rt.list(&desktop).await)
+    let records = {
+        let desktop = rt.desktop.lock().await;
+        desktop.recent_workspaces.clone()
+    };
+    Ok(rt.list_records(records).await)
 }
 pub async fn execute_desktop_remove_recent_workspace(
     rt: &AppRuntime,
     instance_id: String,
 ) -> DesktopResult<()> {
-    let mut desktop = rt.desktop.lock().await;
     rt.check_running()?;
     rt.pool.remove_inactive(&instance_id).await?;
-    let mut updated = desktop.clone();
-    updated.remove_recent_workspace(&instance_id);
-    rt.state_store.lock().await.save_atomic(&updated)?;
-    *desktop = updated;
+    {
+        let mut desktop = rt.desktop.lock().await;
+        rt.check_running()?;
+        let mut updated = desktop.clone();
+        updated.remove_recent_workspace(&instance_id);
+        rt.state_store.lock().await.save_atomic(&updated)?;
+        *desktop = updated;
+    }
     rt.changed.send_replace(());
     Ok(())
 }

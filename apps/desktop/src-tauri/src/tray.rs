@@ -3,9 +3,11 @@ use crate::{
     sidecar::SidecarSummaryDto,
 };
 use std::{sync::atomic::Ordering, time::Duration};
+#[cfg(not(target_os = "macos"))]
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
-    tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
+    tray::TrayIconBuilder,
     AppHandle, Emitter, Manager,
 };
 const TRAY_ID: &str = "zen-workbench";
@@ -100,22 +102,29 @@ pub fn install(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu(app, &initial)?)
         .tooltip("Zen Workbench")
-        .show_menu_on_left_click(false);
+        .show_menu_on_left_click(cfg!(target_os = "macos"));
     if let Some(icon) = app.default_window_icon() {
         builder = builder.icon(icon.clone());
     }
     builder
         .on_menu_event(|app, event| action(app, event.id().as_ref()))
         .on_tray_icon_event(|tray, event| {
+            #[cfg(not(target_os = "macos"))]
             if matches!(
                 event,
-                TrayIconEvent::DoubleClick {
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } | TrayIconEvent::DoubleClick {
                     button: MouseButton::Left,
                     ..
                 }
             ) {
                 restore_main_window(tray.app_handle());
             }
+            #[cfg(target_os = "macos")]
+            let _ = (tray, event);
         })
         .build(app)?;
     let mut events = rt.pool.subscribe();

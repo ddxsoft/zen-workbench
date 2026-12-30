@@ -202,10 +202,19 @@ fn valid_static_dir(raw: &str) -> bool {
         && !last.starts_with(".workbench.json.tmp.")
 }
 
-pub(crate) fn validate_existing_profile(ws: &Path) -> DesktopResult<()> {
+pub(crate) fn validate_external_profile_read_only(ws: &Path) -> DesktopResult<bool> {
     check_file(&profile_dir_for_workspace(ws), true)?;
+    check_file(&profile_dir_for_workspace(ws).join("runtime"), true)?;
     let path = service_json_path(ws);
-    if service_patch(&path)?.is_some() {
+    if !check_file(&path, false)? {
+        return Ok(false);
+    }
+    let inspected = inspect_service_json(&path)?;
+    Ok(inspected.external_ready)
+}
+
+pub(crate) fn validate_existing_profile(ws: &Path) -> DesktopResult<()> {
+    if !validate_external_profile_read_only(ws)? {
         return Err(DesktopError::invalid_service_config(
             "Profile no longer ready",
         ));
@@ -221,7 +230,16 @@ pub fn validate_and_prepare_service_json(path: &Path) -> DesktopResult<bool> {
     Ok(true)
 }
 
-fn service_patch(path: &Path) -> DesktopResult<Option<Value>> {
+struct InspectedService {
+    doc: Value,
+    old_block: Value,
+    block: Value,
+    has_static: bool,
+    has_origins: bool,
+    external_ready: bool,
+}
+
+fn inspect_service_json(path: &Path) -> DesktopResult<InspectedService> {
     let invalid = || {
         DesktopError::invalid_service_config(format!(
             "Invalid service configuration: {}",
@@ -229,7 +247,7 @@ fn service_patch(path: &Path) -> DesktopResult<Option<Value>> {
         ))
     };
     check_file(path, false)?;
-    let UniqueJson(mut doc) = serde_json::from_slice(&fs::read(path)?).map_err(|_| invalid())?;
+    let UniqueJson(doc) = serde_json::from_slice(&fs::read(path)?).map_err(|_| invalid())?;
     if !doc.is_object() {
         return Err(invalid());
     }
@@ -239,11 +257,11 @@ fn service_patch(path: &Path) -> DesktopResult<Option<Value>> {
         ));
     }
     check_address(doc.get("bind_address"))?;
-    let old = doc.get("local_workbench").cloned().unwrap_or(Value::Null);
-    let mut block = if old.is_null() {
+    let old_block = doc.get("local_workbench").cloned().unwrap_or(Value::Null);
+    let mut block = if old_block.is_null() {
         json!({})
     } else {
-        old.clone()
+        old_block.clone()
     };
     let obj = block.as_object_mut().ok_or_else(invalid)?;
     if obj.keys().any(|k| {
@@ -255,15 +273,16 @@ fn service_patch(path: &Path) -> DesktopResult<Option<Value>> {
         return Err(invalid());
     }
     check_address(obj.get("listen_address"))?;
-    match obj.get("enabled") {
+    let explicitly_enabled = match obj.get("enabled") {
         Some(Value::Bool(false)) => {
             return Err(DesktopError::local_workbench_disabled(
                 "Local workbench explicitly disabled",
             ))
         }
-        Some(Value::Bool(true)) | None => {}
+        Some(Value::Bool(true)) => true,
+        None => false,
         _ => return Err(invalid()),
-    }
+    };
     if obj
         .get("max_sse_connections")
         .is_some_and(|v| !v.as_u64().is_some_and(|n| (1..=16).contains(&n)))
@@ -284,16 +303,31 @@ fn service_patch(path: &Path) -> DesktopResult<Option<Value>> {
         }
         _ => return Err(invalid()),
     };
+    // External engines in zen-agent v0.34.0 may omit listen_address (defaults in engine).
+    let external_ready = explicitly_enabled && (has_static || has_origins);
+    Ok(InspectedService {
+        doc,
+        old_block,
+        block,
+        has_static,
+        has_origins,
+        external_ready,
+    })
+}
+
+fn service_patch(path: &Path) -> DesktopResult<Option<Value>> {
+    let mut inspected = inspect_service_json(path)?;
+    let obj = inspected.block.as_object_mut().unwrap();
     obj.entry("enabled").or_insert(json!(true));
     obj.entry("listen_address").or_insert(json!("127.0.0.1:0"));
-    if !has_static && !has_origins {
+    if !inspected.has_static && !inspected.has_origins {
         obj.insert("allowed_origins".into(), json!(["tauri://localhost"]));
     }
-    if old == block {
+    if inspected.old_block == inspected.block {
         return Ok(None);
     }
-    doc["local_workbench"] = block;
-    Ok(Some(doc))
+    inspected.doc["local_workbench"] = inspected.block;
+    Ok(Some(inspected.doc))
 }
 
 pub fn ensure_workspace_profile_ready(ws: &Path, bin: &Path) -> DesktopResult<PathBuf> {
@@ -523,5 +557,35 @@ mod tests {
             assert!(!validate_and_prepare_service_json(&path).unwrap());
             assert_eq!(fs::read_to_string(&path).unwrap(), text);
         }
+    }
+
+    #[test]
+    fn external_validation_accepts_omitted_listen_address_without_mutating() {
+        let ws = tempfile::tempdir().unwrap();
+        let profile = ws.path().join(".zen-agent");
+        fs::create_dir_all(&profile).unwrap();
+        let service = profile.join("service.json");
+        let raw = json!({
+            "auth": {"mode": "local_dev_single_user"},
+            "local_workbench": {
+                "enabled": true,
+                "static_dir": "/some/dist"
+            }
+        })
+        .to_string();
+        fs::write(&service, &raw).unwrap();
+        assert!(validate_external_profile_read_only(ws.path()).unwrap());
+        validate_existing_profile(ws.path()).unwrap();
+        assert_eq!(fs::read_to_string(&service).unwrap(), raw);
+
+        // Missing local_workbench returns Ok(false) (needs managed patch, not external-ready).
+        let unpatched = json!({"auth": {"mode": "local_dev_single_user"}}).to_string();
+        fs::write(&service, &unpatched).unwrap();
+        assert!(!validate_external_profile_read_only(ws.path()).unwrap());
+        assert_eq!(
+            validate_existing_profile(ws.path()).unwrap_err().code,
+            "desktop.invalid_service_config"
+        );
+        assert_eq!(fs::read_to_string(&service).unwrap(), unpatched);
     }
 }
