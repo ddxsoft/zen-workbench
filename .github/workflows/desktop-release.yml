@@ -113,7 +113,7 @@ jobs:
       - name: Stage the SHA-256 verified release binary
         if: needs.verify-workspace.outputs.source == 'release'
         env:
-          ZEN_AGENT_RELEASE_TOKEN: ${{ env.ZEN_AGENT_REPO == 'ddxsoft/zen-agent' && secrets.ZEN_AGENT_RELEASE_TOKEN || '' }}
+          ZEN_AGENT_RELEASE_TOKEN: ${{ (github.event_name == 'push' || inputs.zen_agent_repo == 'ddxsoft/zen-agent') && secrets.ZEN_AGENT_RELEASE_TOKEN || '' }}
         run: |
           pnpm stage:sidecar --source release --repo "$ZEN_AGENT_REPO" \
             --version "$ZEN_AGENT_VERSION" --target "$TARGET"
@@ -161,22 +161,29 @@ jobs:
         env:
           ZEN_DESKTOP_TEST_PERSONAL_BIN: ${{ env.ZEN_DESKTOP_BIN }}
         run: pnpm desktop:smoke:real-sidecar
+      # Secret decisions must use the dispatch input, never GITHUB_ENV from a previous step.
       - name: Build native packages
         env:
           BUNDLES: ${{ matrix.bundles }}
-          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && env.ZEN_AGENT_REPO == 'ddxsoft/zen-agent' && secrets.APPLE_SIGNING_IDENTITY || '' }}
-          APPLE_CERTIFICATE: ${{ runner.os == 'macOS' && env.ZEN_AGENT_REPO == 'ddxsoft/zen-agent' && secrets.APPLE_CERTIFICATE || '' }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ runner.os == 'macOS' && env.ZEN_AGENT_REPO == 'ddxsoft/zen-agent' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
-          APPLE_ID: ${{ runner.os == 'macOS' && env.ZEN_AGENT_REPO == 'ddxsoft/zen-agent' && secrets.APPLE_ID || '' }}
-          APPLE_PASSWORD: ${{ runner.os == 'macOS' && env.ZEN_AGENT_REPO == 'ddxsoft/zen-agent' && secrets.APPLE_PASSWORD || '' }}
-          APPLE_TEAM_ID: ${{ runner.os == 'macOS' && env.ZEN_AGENT_REPO == 'ddxsoft/zen-agent' && secrets.APPLE_TEAM_ID || '' }}
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && (github.event_name == 'push' || inputs.zen_agent_repo == 'ddxsoft/zen-agent') && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_CERTIFICATE: ${{ runner.os == 'macOS' && (github.event_name == 'push' || inputs.zen_agent_repo == 'ddxsoft/zen-agent') && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ runner.os == 'macOS' && (github.event_name == 'push' || inputs.zen_agent_repo == 'ddxsoft/zen-agent') && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_ID: ${{ runner.os == 'macOS' && (github.event_name == 'push' || inputs.zen_agent_repo == 'ddxsoft/zen-agent') && secrets.APPLE_ID || '' }}
+          APPLE_PASSWORD: ${{ runner.os == 'macOS' && (github.event_name == 'push' || inputs.zen_agent_repo == 'ddxsoft/zen-agent') && secrets.APPLE_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ runner.os == 'macOS' && (github.event_name == 'push' || inputs.zen_agent_repo == 'ddxsoft/zen-agent') && secrets.APPLE_TEAM_ID || '' }}
         run: |
           for key in APPLE_SIGNING_IDENTITY APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
             if [[ -z "${!key}" ]]; then unset "$key"; fi
           done
-          if [[ "$RUNNER_OS" == macOS && -z "$APPLE_SIGNING_IDENTITY" ]]; then
-            echo "::notice::Using an ad-hoc signature for testing only."
-            export APPLE_SIGNING_IDENTITY=-
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            if [[ -z "$APPLE_SIGNING_IDENTITY" || "$APPLE_SIGNING_IDENTITY" == "-" ]]; then
+              unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+              echo "::notice::Using an ad-hoc signature for testing only."
+              export APPLE_SIGNING_IDENTITY=-
+            elif [[ -n "$APPLE_ID$APPLE_PASSWORD$APPLE_TEAM_ID" && ( -z "$APPLE_ID" || -z "$APPLE_PASSWORD" || -z "$APPLE_TEAM_ID" ) ]]; then
+              echo "::error::Provide all three Apple notarization credentials or leave them unset."
+              exit 1
+            fi
           fi
           pnpm --filter @zen-agent/workbench-desktop tauri build --target "$TARGET" --bundles "$BUNDLES"
       - name: Extract NSIS and MSI and compare both installed engines
