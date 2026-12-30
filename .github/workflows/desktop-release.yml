@@ -131,21 +131,9 @@ jobs:
       - name: Fetch locked engine dependencies
         if: needs.verify-workspace.outputs.source == 'pinned'
         env:
-          TAIYI_LLM_READ_TOKEN: ${{ secrets.TAIYI_LLM_READ_TOKEN }}
           CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
           GIT_TERMINAL_PROMPT: '0'
-        run: |
-          if [[ -n "$TAIYI_LLM_READ_TOKEN" ]]; then
-            auth=$(printf 'x-access-token:%s' "$TAIYI_LLM_READ_TOKEN" | base64 | tr -d '\r\n')
-            echo "::add-mask::$auth"
-            export GIT_CONFIG_COUNT=1
-            export GIT_CONFIG_KEY_0='http.https://github.com/ddxsoft/taiyi-llm.git.extraHeader'
-            export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
-          elif ! git ls-remote https://github.com/ddxsoft/taiyi-llm.git HEAD >/dev/null 2>&1; then
-            echo "::error::The pinned engine needs a read-only TAIYI_LLM_READ_TOKEN for ddxsoft/taiyi-llm."
-            exit 1
-          fi
-          cargo fetch --locked --manifest-path engine-source/Cargo.toml --target "$TARGET"
+        run: cargo fetch --locked --manifest-path engine-source/Cargo.toml --target "$TARGET"
       - name: Compile and stage the pinned native engine
         if: needs.verify-workspace.outputs.source == 'pinned'
         run: |
