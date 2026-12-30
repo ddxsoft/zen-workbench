@@ -1,3 +1,5 @@
+import contract from '../../../contracts/workbench-v1.openapi.json';
+import { WorkbenchClient } from '../src/client.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
   TauriIpcTransport,
@@ -6,6 +8,7 @@ import {
   parseTauriInstanceBaseUrl,
   type TauriChannelLike,
   type TauriInvokeFn,
+  type TauriWorkbenchFetchRequest,
   type TauriSseChannelMessage,
 } from '../src/transport/index.js';
 
@@ -112,5 +115,267 @@ describe('TauriIpcTransport credentials and lifecycle', () => {
     expect(transport.isSuperseded).toBe(true);
     transport.setCredentials({ baseUrl: 'tauri://instance/ws_gamma', bearerToken: '' });
     expect(changes).toHaveLength(3);
+  });
+});
+
+
+describe('TauriIpcTransport.fetchJson', () => {
+  it('forwards method, normalized path, query with .., body, and strips forbidden headers without sending any token', async () => {
+    const { invoke, createChannel } = createStubDeps();
+    invoke.mockResolvedValueOnce({
+      status: 200,
+      body: { schema_version: 'zen.workbench/v1', matches: [] },
+    });
+
+    const transport = new TauriIpcTransport({
+      invoke,
+      createChannel,
+      generateId: () => 'req-fixed-1',
+    });
+    transport.setCredentials({
+      baseUrl: 'tauri://instance/ws_1',
+      bearerToken: 'should-never-be-sent',
+    });
+
+    const res = await transport.fetchJson<{ matches: unknown[] }>(
+      'sessions/s1/files/search?q=..&limit=10',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer forged',
+          Origin: 'https://evil.example',
+          Host: 'evil.example',
+          Cookie: 'a=b',
+          'X-Client-Trace': 'trace-1',
+        },
+      }
+    );
+
+    expect(res.matches).toEqual([]);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith('workbench_fetch', {
+      request: {
+        request_id: 'req-fixed-1',
+        instance_id: 'ws_1',
+        method: 'GET',
+        path: '/sessions/s1/files/search?q=..&limit=10',
+        headers: { 'X-Client-Trace': 'trace-1' },
+      },
+    });
+    const serialized = JSON.stringify(invoke.mock.calls);
+    expect(serialized).not.toContain('should-never-be-sent');
+    expect(serialized).not.toContain('forged');
+  });
+
+  it('maps zen.workbench.error/v1 envelopes, invokes onUnauthorized on 401, and handles 204 null bodies', async () => {
+    const { invoke, createChannel } = createStubDeps();
+    const onUnauthorized = vi.fn();
+    invoke
+      .mockResolvedValueOnce({ status: 204, body: null })
+      .mockResolvedValueOnce({
+        status: 409,
+        body: {
+          schema_version: 'zen.workbench.error/v1',
+          error: 'workbench.conflict',
+          message: 'stale revision',
+          retryable: false,
+        },
+      })
+      .mockResolvedValueOnce({
+        status: 401,
+        body: {
+          schema_version: 'zen.workbench.error/v1',
+          error: 'workbench.unauthenticated',
+          message: 'token rotated',
+          retryable: false,
+        },
+      });
+
+    const transport = new TauriIpcTransport({ invoke, createChannel, onUnauthorized });
+    transport.setCredentials({ baseUrl: 'tauri://instance/ws_1', bearerToken: '' });
+
+    const emptyRes = await transport.fetchJson<Record<string, unknown>>('/sessions/s1/interrupt', {
+      method: 'POST',
+      body: {},
+    });
+    expect(emptyRes).toEqual({});
+    expect(invoke.mock.calls[0]?.[1]).toMatchObject({ request: { method: 'POST', body: {} } });
+
+    await expect(transport.fetchJson('/approvals/a1/respond', { method: 'POST', body: {} })).rejects.toMatchObject({
+      status: 409,
+      code: 'workbench.conflict',
+      message: 'stale revision',
+      retryable: false,
+    });
+
+    await expect(transport.fetchJson('/sessions')).rejects.toMatchObject({
+      status: 401,
+      code: 'workbench.unauthenticated',
+    });
+    expect(onUnauthorized).toHaveBeenCalledWith('ws_1');
+    expect(transport.getCredentials()).toBeNull();
+  });
+
+  it('maps IPC failures to retryable 503 WorkbenchApiError and enforces AbortSignal cancellation', async () => {
+    const { invoke, createChannel } = createStubDeps();
+    const transport = new TauriIpcTransport({
+      invoke,
+      createChannel,
+      generateId: () => 'req-abort-1',
+    });
+    transport.setCredentials({ baseUrl: 'tauri://instance/ws_1', bearerToken: '' });
+
+    // Pre-aborted signal never invokes IPC
+    const alreadyAborted = new AbortController();
+    alreadyAborted.abort();
+    await expect(
+      transport.fetchJson('/capabilities', { signal: alreadyAborted.signal })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(invoke).not.toHaveBeenCalled();
+
+    // Mid-flight abort invokes workbench_abort_fetch
+    let resolveFetch!: (val: unknown) => void;
+    invoke.mockImplementation((cmd) => {
+      if (cmd === 'workbench_fetch') {
+        return new Promise((resolve) => {
+          resolveFetch = resolve;
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+
+    const controller = new AbortController();
+    const pending = transport.fetchJson('/capabilities', { signal: controller.signal });
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    resolveFetch({ status: 200, body: { ok: true } });
+    expect(invoke).toHaveBeenCalledWith('workbench_abort_fetch', { requestId: 'req-abort-1' });
+
+    // Invoke rejection maps to 503 workbench.unavailable
+    invoke.mockRejectedValueOnce(new Error('sidecar crashed'));
+    await expect(transport.fetchJson('/capabilities')).rejects.toMatchObject({
+      status: 503,
+      code: 'workbench.unavailable',
+      message: 'sidecar crashed',
+      retryable: true,
+    });
+  });
+
+  it('supports WorkbenchClient operations end-to-end and never issues IPC after markSuperseded', async () => {
+    const { invoke, createChannel } = createStubDeps();
+    invoke.mockResolvedValue({ status: 200, body: { schema_version: 'zen.workbench/v1' } });
+
+    const transport = new TauriIpcTransport({ invoke, createChannel });
+    transport.setCredentials({ baseUrl: 'tauri://instance/ws_prod', bearerToken: '' });
+    const client = new WorkbenchClient(transport);
+
+    await client.getCapabilities();
+    await client.createSession({ title: 'Desktop' });
+    await client.checkMcpServer('github_remote');
+    await client.revokeMcpToolGrant('github_remote', 'mcp.github_remote.create/issue');
+    await client.switchProviderModel({ model: 'gpt-4.1' });
+
+    expect(invoke).toHaveBeenCalledTimes(5);
+    expect(invoke.mock.calls[3]?.[1]).toMatchObject({
+      request: {
+        instance_id: 'ws_prod',
+        method: 'DELETE',
+        path: '/mcp/servers/github_remote/grants/mcp.github_remote.create%2Fissue',
+      },
+    });
+
+    // After markSuperseded, fetchJson does not invoke IPC and stays unsettled (dropped on GC)
+    transport.markSuperseded();
+    let settled = false;
+    void transport.fetchJson('/capabilities').then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      }
+    );
+    await Promise.resolve();
+    expect(invoke).toHaveBeenCalledTimes(5);
+    expect(settled).toBe(false);
+  });
+
+  it('covers every REST method and route in the pinned OpenAPI contract', async () => {
+    const { invoke, createChannel } = createStubDeps();
+    invoke.mockResolvedValue({ status: 200, body: {} });
+    const transport = new TauriIpcTransport({ invoke, createChannel });
+    transport.setCredentials({ baseUrl: 'tauri://instance/ws', bearerToken: '' });
+    const c = new WorkbenchClient(transport);
+    const id = 'item';
+    await Promise.all([
+      c.getCapabilities(), c.listSessions(), c.createSession(), c.getSession(id),
+      c.getSessionTranscript(id), c.submitTurn(id, { prompt: 'hi' }), c.cancelTurn(id, id),
+      c.interruptSession(id), c.setPlanMode(id, { enabled: true }),
+      c.listSessionApprovals(id), c.getApproval(id), c.listRememberedApprovals(),
+      c.revokeRememberedApproval(id), c.respondApproval(id, { decision: 'deny' }),
+      c.getPendingInteraction(id),
+      c.resolveInteraction(id, id, { revision: 1, decision: { kind: 'answer_text', text: 'ok' } }),
+      c.listSkillCatalog(), c.listSessionSkills(id), c.prepareSessionSkill(id, { skill_name: id }),
+      c.confirmSessionSkill(id, { skill_name: id, proposal_id: id, expected_revision: 1 }),
+      c.setSessionSkillStage(id, { stage: null, expected_revision: 1 }),
+      c.detachSessionSkill(id, id, 1), c.listMcpServers(), c.checkMcpServer(id),
+      c.revokeMcpServerGrants(id), c.revokeMcpToolGrant(id, id), c.listMcpGrants(id),
+      c.listPrograms(), c.listProgramRuns(), c.listShellRuns(id), c.cancelShellRun(id, id),
+      c.readOutputArtifact(id, id), c.getOpsMetrics(), c.getOpsExecpolicy(),
+      c.getProviderStatus(), c.listProviderModels(), c.switchProviderModel({ model: id }),
+      c.listProviderProfiles(), c.switchProviderProfile({ profile_name: id }),
+      c.listSessionFiles(id), c.readSessionFileContent(id, { path: id }),
+      c.searchSessionFiles(id, { q: id }), c.listMemories(),
+      c.rememberMemory({ scope: id, title: id, content: id }),
+      c.recallMemories({ query_text: id }), c.deleteMemory(id),
+    ]);
+
+    const expected = Object.entries(contract.paths).flatMap(([path, ops]) =>
+      path.endsWith('/events') ? [] : Object.keys(ops).map(method =>
+        method.toUpperCase() + ' ' + path.replace(/\{[^}]+\}/g, id)
+      )
+    );
+    const actual = invoke.mock.calls.map(([cmd, args]) => {
+      expect(cmd).toBe('workbench_fetch');
+      const request = args?.request as TauriWorkbenchFetchRequest;
+      expect(request.instance_id).toBe('ws');
+      return request.method + ' /api/workbench/v1' + request.path.split('?')[0];
+    });
+    expect(actual).toHaveLength(46);
+    expect(actual.sort()).toEqual(expected.sort());
+  });
+
+  it('reports missing credentials locally and cleans up after HTTP and IPC errors', async () => {
+    const { invoke, createChannel } = createStubDeps();
+    const transport = new TauriIpcTransport({ invoke, createChannel });
+    await expect(transport.fetchJson('/sessions')).rejects.toMatchObject({ status: 401 });
+    expect(invoke).not.toHaveBeenCalled();
+    transport.setCredentials({ baseUrl: 'tauri://instance/ws', bearerToken: '' });
+    const controller = new AbortController();
+    invoke.mockResolvedValueOnce({ status: 502, raw_error_text: ' offline ' })
+      .mockRejectedValueOnce(new Error('offline'));
+    for (const status of [502, 503]) {
+      await expect(transport.fetchJson('/sessions', { signal: controller.signal }))
+        .rejects.toMatchObject({ status, message: 'offline', retryable: true });
+    }
+    controller.abort();
+    expect(invoke).toHaveBeenCalledTimes(2);
+  });
+
+  it('suppresses late 401s and cancellation IPC once superseded', async () => {
+    const { invoke, createChannel } = createStubDeps();
+    const onUnauthorized = vi.fn();
+    const transport = new TauriIpcTransport({ invoke, createChannel, onUnauthorized });
+    transport.setCredentials({ baseUrl: 'tauri://instance/ws', bearerToken: '' });
+    invoke.mockResolvedValueOnce({ status: 401, body: null });
+    const controller = new AbortController();
+    const settled = vi.fn();
+    void transport.fetchJson('/sessions', { signal: controller.signal }).then(settled, settled);
+    transport.markSuperseded();
+    controller.abort();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(onUnauthorized).not.toHaveBeenCalled();
+    expect(settled).not.toHaveBeenCalled();
   });
 });
