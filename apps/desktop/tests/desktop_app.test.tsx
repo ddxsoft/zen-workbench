@@ -151,6 +151,7 @@ function host() {
     listeners.get('desktop://' + event)?.forEach((listener) => listener(payload));
   }
   function status(instance_id: string, status: SidecarStatusEvent['status']) {
+    records = records.map((r) => r.instance_id === instance_id ? { ...r, mode: 'stopped' } : r);
     emit('sidecar-status', {
       instance_id, status, mode: 'stopped', message: 'exit 1', sidecar_summary: summary,
     } satisfies SidecarStatusEvent);
@@ -440,11 +441,48 @@ describe('DesktopApp with the shared workbench', () => {
     expect(screen.getByText('alpha-session')).toBeInTheDocument();
     act(() => native.status('ws_alpha', 'crashed'));
     expect(await screen.findByTestId('desktop-error-view')).toHaveTextContent('exit 1');
+    const diagnostics = screen.getByText('Diagnostics').closest('details');
+    expect(diagnostics).not.toHaveAttribute('open');
+    expect(diagnostics).toHaveTextContent('exit 1');
     expect(native.streams.size).toBe(0);
     fireEvent.click(screen.getByRole('button', { name: 'Restart Engine' }));
     await screen.findByText('alpha-session');
     expect(native.calls).toContainEqual(['desktop_restart_workspace', { instanceId: 'ws_alpha' }]);
     expect(native.streams.size).toBe(1);
+  });
+
+  it.each(['stopped', 'crashed'] as const)(
+    'ignores a delayed %s event from the engine replaced during restart', async (status) => {
+      const native = host();
+      await launch(native);
+      fireEvent.click(screen.getByRole('button', { name: /Workspace controls/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Restart Engine' }));
+      await screen.findByText('alpha-session');
+      const live = [...native.streams.keys()];
+      await act(async () => native.emit('sidecar-status', {
+        instance_id: 'ws_alpha', status, mode: 'stopped', sidecar_summary: summary,
+      }));
+      await act(async () => native.emit('sidecar-status', {
+        instance_id: 'ws_alpha', status: 'ready', mode: 'managed', sidecar_summary: summary,
+      }));
+      expect(screen.queryByTestId('desktop-error-view')).toBeNull();
+      expect(instanceSelect()).toHaveValue('ws_alpha');
+      expect([...native.streams.keys()]).toEqual(live);
+    }
+  );
+
+  it('ignores an offline snapshot that arrives after a switch', async () => {
+    const native = host();
+    await launch(native);
+    const list = deferred<Awaited<ReturnType<typeof native.bridge.listWorkspaces>>>();
+    const snapshot = await native.bridge.listWorkspaces();
+    native.bridge.listWorkspaces = () => list.promise;
+    act(() => native.status('ws_alpha', 'crashed'));
+    act(() => native.emit('request-switch-workspace', { instance_id: 'ws_beta' }));
+    await screen.findByText('beta-session');
+    await act(async () => list.resolve({ ...snapshot, recent_workspaces: [recent('alpha')] }));
+    expect(screen.queryByTestId('desktop-error-view')).toBeNull();
+    expect(instanceSelect()).toHaveValue('ws_beta');
   });
 
   it('uses folder and workspace requests from the tray and leaves a cancelled picker alone', async () => {

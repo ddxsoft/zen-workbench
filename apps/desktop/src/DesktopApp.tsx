@@ -275,13 +275,25 @@ function createSession(bridge: DesktopHostBridge, publish: (view: View) => void)
     show({ ...view, workspace });
   }
 
-  function onStatus(event: SidecarStatusEvent) {
+  let activeStatusRevision = 0;
+
+  async function onStatus(event: SidecarStatusEvent) {
     if (!workspace) return;
     const active = workspace.instance_id === event.instance_id;
+    if (active) activeStatusRevision++;
     if (active && (event.status === 'crashed' || event.status === 'stopped')) {
+      // A restart reuses the instance ID. A queued event for the old process
+      // may arrive after the command returned a new, healthy connection.
+      const turn = epoch;
+      const revision = activeStatusRevision;
+      const snapshot = await bridge.listWorkspaces().catch(() => null);
+      if (turn !== epoch || revision !== activeStatusRevision) return;
+      const current = snapshot?.recent_workspaces.find((r) => r.instance_id === event.instance_id);
+      if (current && current.mode !== 'stopped') return;
       failConnection({
         code: 'desktop.sidecar_exited', retryable: true,
-        message: event.message || 'The engine is no longer running.',
+        message: 'The engine is no longer running.',
+        details: event.message,
       });
       return;
     }
@@ -308,7 +320,7 @@ function createSession(bridge: DesktopHostBridge, publish: (view: View) => void)
     // surviving mount, and dispose listeners that finish registering late.
     queueMicrotask(() => {
       if (disposed) return;
-      subscribe(bridge.onSidecarStatus((event) => { if (!disposed) onStatus(event); }));
+      subscribe(bridge.onSidecarStatus((event) => { if (!disposed) void onStatus(event); }));
       subscribe(bridge.onRequestOpenFolder(() => { if (!disposed) void openFolder(); }));
       subscribe(bridge.onRequestSwitchWorkspace((id) => { if (!disposed) void select(id); }));
       void run({ kind: 'bootstrap' });
