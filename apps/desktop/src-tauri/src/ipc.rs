@@ -493,8 +493,8 @@ impl AppRuntime {
         self.is_quitting.store(true, Ordering::SeqCst);
         self.sse_registry.cancel_all();
         self.fetch_registry.cancel_all();
-        let desktop = self.desktop.lock().await;
         self.pool.shutdown_all().await;
+        let desktop = self.desktop.lock().await;
         let result = self.state_store.lock().await.save_atomic(&desktop);
         self.shutdown_complete.store(true, Ordering::SeqCst);
         result

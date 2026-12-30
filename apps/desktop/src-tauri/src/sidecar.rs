@@ -4,7 +4,8 @@ use crate::{
         WorkbenchDiscovery,
     },
     error::{redact_secrets, DesktopError, DesktopResult},
-    profile::ensure_workspace_profile_ready,
+    managed::ManagedChildHandle,
+    profile::prepare_profile,
     sse::SseRegistry,
     state::{compute_instance_id, MAX_MANAGED_SIDECARS, MIN_MANAGED_SIDECARS},
 };
@@ -17,19 +18,17 @@ use std::{
     fmt,
     net::SocketAddr,
     path::{Path, PathBuf},
-    process::Stdio,
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
         Arc, Weak,
     },
     time::Duration,
 };
 use tokio::{
-    io::AsyncReadExt,
-    process::{Child, Command},
-    sync::{broadcast, Mutex, OwnedSemaphorePermit, RwLock, Semaphore},
+    sync::{broadcast, Mutex, RwLock, Semaphore},
     time::{sleep, timeout, Instant},
 };
+use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 pub fn build_origin_header(origins: &[String]) -> Option<&'static str> {
@@ -134,168 +133,6 @@ impl SlotConnectionSnapshot {
 }
 pub type SlotSnapshot = SlotConnectionSnapshot;
 
-#[cfg(windows)]
-struct ManagedJobGuard(std::os::windows::io::OwnedHandle);
-#[cfg(windows)]
-impl ManagedJobGuard {
-    fn attach(child: &Child) -> std::io::Result<Self> {
-        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-        use windows_sys::Win32::System::JobObjects::*;
-        let process = child
-            .raw_handle()
-            .ok_or_else(|| std::io::Error::other("Missing child handle"))?;
-        // SAFETY: the newly created job is owned exactly once. Both handles are
-        // live through assignment; closing the last job handle also kills descendants.
-        unsafe {
-            let raw = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-            if raw.is_null() {
-                return Err(std::io::Error::last_os_error());
-            }
-            let job = OwnedHandle::from_raw_handle(raw);
-            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            if SetInformationJobObject(
-                job.as_raw_handle(),
-                JobObjectExtendedLimitInformation,
-                std::ptr::from_ref(&info).cast(),
-                std::mem::size_of_val(&info) as u32,
-            ) == 0
-                || AssignProcessToJobObject(job.as_raw_handle(), process) == 0
-            {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(Self(job))
-        }
-    }
-    fn terminate(&self) {
-        use std::os::windows::io::AsRawHandle;
-        // SAFETY: the owned handle stays live until the child has been reaped.
-        unsafe {
-            windows_sys::Win32::System::JobObjects::TerminateJobObject(self.0.as_raw_handle(), 1);
-        }
-    }
-}
-#[cfg(unix)]
-struct ManagedJobGuard(i32);
-#[cfg(unix)]
-impl ManagedJobGuard {
-    fn signal(&self, sig: i32) {
-        // SAFETY: this is the private group created for the managed child.
-        unsafe {
-            libc::killpg(self.0, sig);
-        }
-    }
-}
-#[cfg(unix)]
-impl Drop for ManagedJobGuard {
-    fn drop(&mut self) {
-        self.signal(libc::SIGKILL);
-    }
-}
-
-struct ManagedChildHandle {
-    child: Child,
-    job: ManagedJobGuard,
-    _permit: OwnedSemaphorePermit,
-    stderr: Arc<std::sync::Mutex<Zeroizing<Vec<u8>>>>,
-    reader: tokio::task::JoinHandle<()>,
-}
-impl ManagedChildHandle {
-    async fn spawn(
-        bin: &Path,
-        profile: &Path,
-        permit: OwnedSemaphorePermit,
-    ) -> DesktopResult<Self> {
-        if !bin.is_file() {
-            return Err(DesktopError::sidecar_missing("Missing zen-personal binary"));
-        }
-        let mut cmd = Command::new(dunce::canonicalize(bin)?);
-        // The service prioritizes these CLI environment variables over its
-        // profile. Inheriting them could silently merge two workspaces.
-        cmd.env_remove("ZEN_AGENT_DATABASE_URL")
-            .env_remove("ZEN_AGENT_WORKSPACE_ROOT")
-            .current_dir(
-                profile
-                    .parent()
-                    .ok_or_else(|| DesktopError::invalid_request("Missing workspace"))?,
-            );
-        cmd.arg("serve")
-            .arg("--profile-dir")
-            .arg(profile)
-            .args(["--bind-address", "127.0.0.1:0"])
-            .kill_on_drop(true)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped());
-        #[cfg(windows)]
-        cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-        #[cfg(unix)]
-        cmd.process_group(0);
-        let mut child = cmd.spawn()?;
-        #[cfg(windows)]
-        let job = match ManagedJobGuard::attach(&child) {
-            Ok(j) => j,
-            Err(e) => {
-                let _ = child.kill().await;
-                return Err(e.into());
-            }
-        };
-        #[cfg(unix)]
-        let job = ManagedJobGuard(child.id().unwrap() as i32);
-        let mut pipe = child.stderr.take().unwrap();
-        let stderr = Arc::new(std::sync::Mutex::new(Zeroizing::new(Vec::with_capacity(
-            8192,
-        ))));
-        let ring = stderr.clone();
-        let reader = tokio::spawn(async move {
-            let mut buf = Zeroizing::new([0u8; 1024]);
-            while let Ok(n) = pipe.read(&mut buf[..]).await {
-                if n == 0 {
-                    break;
-                }
-                let mut tail = ring.lock().unwrap();
-                let discard = (tail.len() + n).saturating_sub(8192);
-                tail.drain(..discard);
-                tail.extend_from_slice(&buf[..n]);
-            }
-        });
-        Ok(Self {
-            child,
-            job,
-            stderr,
-            reader,
-            _permit: permit,
-        })
-    }
-    fn diagnostic(&self) -> String {
-        redact_secrets(&String::from_utf8_lossy(&self.stderr.lock().unwrap()))
-    }
-    async fn stop(&mut self) {
-        #[cfg(windows)]
-        {
-            self.job.terminate();
-            let _ = self.child.start_kill();
-        }
-        #[cfg(unix)]
-        {
-            self.job.signal(libc::SIGTERM);
-            if timeout(Duration::from_secs(5), self.child.wait())
-                .await
-                .is_err()
-            {
-                self.job.signal(libc::SIGKILL);
-            }
-        }
-        let _ = self.child.wait().await;
-        if timeout(Duration::from_millis(300), &mut self.reader)
-            .await
-            .is_err()
-        {
-            self.reader.abort();
-        }
-    }
-}
-
 enum SidecarOwnership {
     Managed(Box<ManagedChildHandle>),
     AttachedExternal,
@@ -334,7 +171,7 @@ pub struct SidecarPool {
     pub active_instance_id: Arc<RwLock<Option<String>>>,
     lifecycle: RwLock<()>,
     eviction: Mutex<()>,
-    closed: AtomicBool,
+    shutdown: CancellationToken,
     next_epoch: AtomicU64,
     events: broadcast::Sender<SidecarStatusEvent>,
 }
@@ -371,7 +208,7 @@ impl SidecarPool {
             active_instance_id: Arc::default(),
             lifecycle: RwLock::default(),
             eviction: Mutex::default(),
-            closed: AtomicBool::new(false),
+            shutdown: CancellationToken::new(),
             events: broadcast::channel(64).0,
         })
     }
@@ -499,7 +336,7 @@ impl SidecarPool {
             .map_err(|_| DesktopError::busy("All workspace engines are busy"))?;
         let mut child = ManagedChildHandle::spawn(&self.bin, profile, permit).await?;
         let pid = child.child.id().unwrap();
-        let ready = timeout(Duration::from_secs(15), async {
+        let startup = timeout(Duration::from_secs(15), async {
             loop {
                 if child.child.try_wait()?.is_some() {
                     return Ok::<_, DesktopError>(None);
@@ -513,8 +350,12 @@ impl SidecarPool {
                 }
                 sleep(Duration::from_millis(100)).await;
             }
-        })
-        .await;
+        });
+        let ready = tokio::select! {
+            biased;
+            _ = self.shutdown.cancelled() => Ok(Err(DesktopError::cancelled("Shutdown during startup"))),
+            ready = startup => ready,
+        };
         if let Ok(Ok(Some(slot))) = ready {
             return Ok((slot, SidecarOwnership::Managed(Box::new(child))));
         }
@@ -539,8 +380,13 @@ impl SidecarPool {
                     sleep(Duration::from_millis(200)).await;
                 }
             };
-            if let Ok(result) = timeout(Duration::from_secs(3), retry).await {
-                return result;
+            tokio::select! {
+                _ = self.shutdown.cancelled() => return Err(DesktopError::cancelled("Shutdown during attach")),
+                result = timeout(Duration::from_secs(3), retry) => {
+                    if let Ok(attached) = result {
+                        return attached;
+                    }
+                }
             }
         }
         Err(
@@ -556,7 +402,7 @@ impl SidecarPool {
     }
     async fn ensure(&self, ws: &Path, restart: bool) -> DesktopResult<SlotSnapshot> {
         let _life = self.lifecycle.read().await;
-        if self.closed.load(Ordering::Acquire) {
+        if self.shutdown.is_cancelled() {
             return Err(DesktopError::cancelled("Desktop is shutting down"));
         }
         // Verbatim Windows paths contain a '?' which the SQLite URL parser rejects.
@@ -593,12 +439,7 @@ impl SidecarPool {
             self.notify(&slot, "ready", None).await;
             return Ok(slot);
         }
-        let path = ws.clone();
-        let bin = self.bin.clone();
-        let profile =
-            tokio::task::spawn_blocking(move || ensure_workspace_profile_ready(&path, &bin))
-                .await
-                .map_err(|_| DesktopError::io("Profile task failed"))??;
+        let profile = prepare_profile(&ws, &self.bin, &self.shutdown).await?;
         if let Some(existing) = existing {
             let healthy = !restart
                 && discovery.as_ref().is_some_and(|d| {
@@ -861,7 +702,7 @@ impl SidecarPool {
         }
     }
     pub async fn shutdown_all(&self) {
-        self.closed.store(true, Ordering::Release);
+        self.shutdown.cancel();
         let _life = self.lifecycle.write().await;
         let _eviction = self.eviction.lock().await;
         self.sse_registry.cancel_all();

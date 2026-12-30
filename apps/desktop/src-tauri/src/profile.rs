@@ -7,7 +7,6 @@ use std::{
     fs,
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     path::{Path, PathBuf},
-    process::Command,
 };
 
 pub fn profile_dir_for_workspace(ws: &Path) -> PathBuf {
@@ -257,6 +256,33 @@ fn service_patch(path: &Path) -> DesktopResult<Option<Value>> {
 }
 
 pub fn ensure_workspace_profile_ready(ws: &Path, bin: &Path) -> DesktopResult<PathBuf> {
+    // The pool awaits prepare_profile directly with its shutdown token.
+    // Keep the public sync entry point usable even on a Tokio thread.
+    let run = || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(prepare_profile(
+                ws,
+                bin,
+                &tokio_util::sync::CancellationToken::new(),
+            ))
+    };
+    if tokio::runtime::Handle::try_current().is_err() {
+        return run();
+    }
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .spawn_scoped(scope, run)?
+            .join()
+            .map_err(|_| DesktopError::io("Profile initialization thread failed"))?
+    })
+}
+pub(crate) async fn prepare_profile(
+    ws: &Path,
+    bin: &Path,
+    shutdown: &tokio_util::sync::CancellationToken,
+) -> DesktopResult<PathBuf> {
     if !ws.is_dir() {
         return Err(DesktopError::invalid_request(
             "Workspace must be a directory",
@@ -267,39 +293,9 @@ pub fn ensure_workspace_profile_ready(ws: &Path, bin: &Path) -> DesktopResult<Pa
     check_file(&dir, true)?;
     check_file(&dir.join("runtime"), true)?;
     if !check_file(&path, false)? {
-        if !bin.is_file() {
-            return Err(DesktopError::sidecar_missing("Missing zen-personal binary"));
-        }
-        let init = |flag: bool| {
-            let mut cmd = Command::new(bin);
-            cmd.arg("init-profile").arg("--root-dir").arg(ws);
-            if flag {
-                cmd.arg("--enable-local-workbench");
-            }
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                cmd.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-            }
-            cmd.output()
-        };
-        let mut out = init(true)?;
-        if !out.status.success() {
-            let text = String::from_utf8_lossy(&out.stderr).to_ascii_lowercase();
-            if text.contains("--enable-local-workbench")
-                && ["unexpected argument", "unknown", "unrecognized"]
-                    .iter()
-                    .any(|s| text.contains(s))
-            {
-                out = init(false)?;
-            }
-        }
-        if !out.status.success() {
-            return Err(
-                DesktopError::sidecar_exited("Profile initialization failed")
-                    .details(String::from_utf8_lossy(&out.stderr)),
-            );
-        }
+        crate::managed::init_profile(ws, bin, shutdown).await?;
+        check_file(&dir, true)?;
+        check_file(&dir.join("runtime"), true)?;
     }
     validate_and_prepare_service_json(&path)?;
     Ok(dir)

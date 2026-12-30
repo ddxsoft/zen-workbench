@@ -358,19 +358,22 @@ async fn refresh_installs_the_new_process_identity() {
         .arg(root.path().join(".zen-agent"))
         .args(["--bind-address", "127.0.0.1:0"])
         .env("MOCK_TOKEN", "b".repeat(64))
+        .env("MOCK_SIGNAL_READY", "1")
+        .stdout(std::process::Stdio::piped())
         .kill_on_drop(true)
         .spawn()
         .unwrap();
     let pid = replacement.id().unwrap();
-    timeout(Duration::from_secs(4), async {
-        while !zen_workbench_desktop_lib::discovery::read_workbench_discovery(root.path())
-            .is_ok_and(|doc| doc.pid == pid)
-        {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
+    // On Windows an open reader can block replacement of workbench.json.
+    // Wait for the new process to publish before opening the document.
+    let mut lines = BufReader::new(replacement.stdout.take().unwrap()).lines();
+    let ready = timeout(Duration::from_secs(4), lines.next_line())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(ready.as_deref(), Some("ready"));
+    let doc = zen_workbench_desktop_lib::discovery::read_workbench_discovery(root.path()).unwrap();
+    assert_eq!(doc.pid, pid);
     let result = execute_workbench_fetch(&rt, fetch(&id, "/sessions"))
         .await
         .unwrap();
@@ -495,4 +498,68 @@ async fn busy_removal_retains_the_record_until_retry() {
         .unwrap();
     assert!(rt.pool.snapshot(&id).await.is_none());
     rt.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn shutdown_interrupts_profile_initialization_and_reaps_existing_engines() {
+    shutdown_during_start("stall", "init.pid").await;
+}
+
+#[tokio::test]
+async fn shutdown_interrupts_serve_before_discovery() {
+    shutdown_during_start("stall_serve", "serve.pid").await;
+}
+
+async fn shutdown_during_start(marker: &str, pid_file: &str) {
+    let root = tempfile::tempdir().unwrap();
+    let rt = runtime(root.path());
+    let running = root.path().join("running");
+    let blocked = root.path().join("blocked");
+    std::fs::create_dir(&running).unwrap();
+    std::fs::create_dir(&blocked).unwrap();
+    std::fs::write(blocked.join(marker), "").unwrap();
+    let id = open(&rt, &running).await;
+    let pid = rt.pool.snapshot(&id).await.unwrap().pid;
+    let quit = async {
+        let blocked_pid = timeout(Duration::from_secs(5), async {
+            loop {
+                if let Ok(text) = std::fs::read_to_string(blocked.join(pid_file)) {
+                    if let Ok(pid) = text.parse::<u32>() {
+                        break pid;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        timeout(Duration::from_secs(2), rt.shutdown())
+            .await
+            .expect("shutdown stuck during startup")
+            .unwrap();
+        for p in [pid, blocked_pid] {
+            assert!(!zen_workbench_desktop_lib::discovery::is_pid_alive(p));
+        }
+    };
+    let (res, _) = tokio::join!(
+        execute_desktop_open_workspace(&rt, blocked.to_string_lossy().into_owned()),
+        quit
+    );
+    assert_eq!(res.err().unwrap().code, "desktop.cancelled");
+    assert_eq!(
+        blocked.join(".zen-agent/service.json").exists(),
+        marker == "stall_serve"
+    );
+    assert!(!blocked.join(".zen-agent/runtime/workbench.json").exists());
+}
+
+#[tokio::test]
+async fn synchronous_profile_api_can_be_called_from_a_runtime() {
+    let root = tempfile::tempdir().unwrap();
+    let profile = zen_workbench_desktop_lib::profile::ensure_workspace_profile_ready(
+        root.path(),
+        Path::new(BIN),
+    )
+    .unwrap();
+    assert!(profile.join("service.json").is_file());
 }

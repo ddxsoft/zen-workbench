@@ -1,6 +1,7 @@
 pub mod discovery;
 pub mod error;
 pub mod ipc;
+mod managed;
 pub mod profile;
 pub mod sidecar;
 pub mod sse;

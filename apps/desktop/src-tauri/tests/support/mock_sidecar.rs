@@ -15,6 +15,10 @@ fn flag(name: &str) -> bool {
     env::var(name).as_deref() == Ok("1")
 }
 fn init(ws: &Path) {
+    if ws.join("stall").exists() {
+        fs::write(ws.join("init.pid"), std::process::id().to_string()).unwrap();
+        std::thread::sleep(Duration::from_secs(4));
+    }
     let profile = ws.join(".zen-agent");
     fs::create_dir_all(&profile).unwrap();
     fs::write(
@@ -34,6 +38,11 @@ fn main() {
     }
     assert_eq!(env::args().nth(1).as_deref(), Some("serve"));
     let profile = PathBuf::from(arg("--profile-dir"));
+    let ws = profile.parent().unwrap();
+    if ws.join("stall_serve").exists() {
+        fs::write(ws.join("serve.pid"), std::process::id().to_string()).unwrap();
+        std::thread::sleep(Duration::from_secs(4));
+    }
     if flag("MOCK_CHECK_ISOLATION") {
         assert!(env::var_os("ZEN_AGENT_DATABASE_URL").is_none());
         assert!(env::var_os("ZEN_AGENT_WORKSPACE_ROOT").is_none());
@@ -62,8 +71,21 @@ fn main() {
     let runtime = profile.join("runtime");
     fs::create_dir_all(&runtime).unwrap();
     let mut tmp = tempfile::NamedTempFile::new_in(&runtime).unwrap();
-    write!(tmp,"{}",json!({"schema_version":"zen.workbench.runtime/v1","pid":std::process::id(),"listen_address":addr.to_string(),"base_url":format!("http://{addr}"),"static_ui_enabled":false,"allowed_origins":origins,"bootstrap_token":token,"started_at":"2026-12-30T10:00:00Z"})).unwrap();
+    let document = json!({
+        "schema_version": "zen.workbench.runtime/v1",
+        "pid": std::process::id(),
+        "listen_address": addr.to_string(),
+        "base_url": format!("http://{addr}"),
+        "static_ui_enabled": false,
+        "allowed_origins": origins,
+        "bootstrap_token": token,
+        "started_at": "2026-12-30T10:00:00Z"
+    });
+    serde_json::to_writer(&mut tmp, &document).unwrap();
     tmp.persist(runtime.join("workbench.json")).unwrap();
+    if flag("MOCK_SIGNAL_READY") {
+        println!("ready");
+    }
     for stream in server.incoming().flatten() {
         let (profile, token, workspace) = (profile.clone(), token.clone(), workspace.clone());
         let grpc_port = grpc.local_addr().unwrap().port();
