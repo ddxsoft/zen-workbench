@@ -191,7 +191,13 @@ fn program_run_idle(item: &Value) -> bool {
     item["state"].as_str().is_some_and(|s| {
         matches!(
             s.to_ascii_lowercase().as_str(),
-            "finished" | "completed" | "failed" | "canceled" | "cancelled" | "timed_out" | "aborted"
+            "finished"
+                | "completed"
+                | "failed"
+                | "canceled"
+                | "cancelled"
+                | "timed_out"
+                | "aborted"
         )
     })
 }
@@ -618,10 +624,7 @@ impl SidecarPool {
             tokio::join!(sessions, self.get_json(slot, "/programs/runs?limit=10"));
         Some(
             sessions.ok()?.into_iter().all(|idle| idle)
-                && programs?["items"]
-                    .as_array()?
-                    .iter()
-                    .all(program_run_idle),
+                && programs?["items"].as_array()?.iter().all(program_run_idle),
         )
     }
     pub async fn probe_slot_busy(&self, slot: &SlotSnapshot) -> bool {
