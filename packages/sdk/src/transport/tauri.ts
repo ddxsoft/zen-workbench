@@ -110,6 +110,22 @@ function sanitizeCallerHeaders(
   return count > 0 ? cleaned : undefined;
 }
 
+function missingInstanceError(): WorkbenchApiError {
+  return new WorkbenchApiError(
+    401, 'workbench.unauthenticated', 'No active Tauri workbench instance selected', false
+  );
+}
+
+function ipcError(err: unknown): WorkbenchApiError {
+  if (err instanceof WorkbenchApiError) return err;
+  return new WorkbenchApiError(
+    503,
+    'workbench.unavailable',
+    err instanceof Error ? err.message : 'Tauri workbench IPC request failed',
+    true
+  );
+}
+
 function createAbortError(): Error {
   const err = new Error('The operation was aborted');
   err.name = 'AbortError';
@@ -171,18 +187,6 @@ export class TauriIpcTransport implements WorkbenchTransport {
     }
   }
 
-  #requireInstanceId(): string {
-    if (!this.#activeInstanceId) {
-      throw new WorkbenchApiError(
-        401,
-        'workbench.unauthenticated',
-        'No active Tauri workbench instance selected',
-        false
-      );
-    }
-    return this.#activeInstanceId;
-  }
-
   #handleUnauthorized(instanceId: string): void {
     if (this.#superseded) return;
     if (this.#activeInstanceId === instanceId) {
@@ -209,7 +213,8 @@ export class TauriIpcTransport implements WorkbenchTransport {
       throw createAbortError();
     }
 
-    const instanceId = this.#requireInstanceId();
+    const instanceId = this.#activeInstanceId;
+    if (!instanceId) throw missingInstanceError();
     const requestId = this.#generateId();
     const normalizedPath = path.startsWith('/') ? path : `/${path}`;
     const cleanedHeaders = sanitizeCallerHeaders(init?.headers);
@@ -248,15 +253,7 @@ export class TauriIpcTransport implements WorkbenchTransport {
       if (signal?.aborted) {
         throw createAbortError();
       }
-      if (err instanceof WorkbenchApiError) {
-        throw err;
-      }
-      throw new WorkbenchApiError(
-        503,
-        'workbench.unavailable',
-        err instanceof Error ? err.message : 'Tauri workbench IPC request failed',
-        true
-      );
+      throw ipcError(err);
     } finally {
       if (signal && onAbort) {
         signal.removeEventListener('abort', onAbort);
@@ -289,7 +286,71 @@ export class TauriIpcTransport implements WorkbenchTransport {
     return (response.body === null || response.body === undefined ? {} : response.body) as T;
   }
 
-  async openEventStream(_path: string, _options: EventStreamOptions): Promise<void> {
-    throw new Error('Not implemented yet');
+  async openEventStream(path: string, options: EventStreamOptions): Promise<void> {
+    const { signal } = options;
+    if (this.#superseded || signal.aborted) return;
+
+    const instanceId = this.#activeInstanceId;
+    if (!instanceId) {
+      options.onError(missingInstanceError());
+      return;
+    }
+    const streamId = this.#generateId();
+    const request: TauriWorkbenchOpenSseRequest = {
+      stream_id: streamId,
+      instance_id: instanceId,
+      path: path.startsWith('/') ? path : `/${path}`,
+    };
+    if (options.lastEventId) request.last_event_id = options.lastEventId;
+
+    // The open command only acknowledges registration. Channel messages own the lifetime.
+    await new Promise<void>((resolve) => {
+      const channel = this.#createChannel<TauriSseChannelMessage>();
+      let settled = false;
+      const finish = (error?: WorkbenchApiError) => {
+        if (settled) return;
+        settled = true;
+        // A queued native message can still arrive after close.
+        channel.onmessage = () => {};
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+        if (!error || this.#superseded || signal.aborted) return;
+        if (error.status === 401 && error.code === 'workbench.unauthenticated') {
+          this.#handleUnauthorized(instanceId);
+        }
+        if (!this.#superseded && !signal.aborted) options.onError(error);
+      };
+      const onAbort = () => {
+        finish();
+        void this.#cancel('workbench_close_sse', { streamId });
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      channel.onmessage = (msg) => {
+        if (settled) return;
+        switch (msg.kind) {
+          case 'open':
+            if (!this.#superseded) options.onOpen?.();
+            break;
+          case 'event':
+            if (!this.#superseded) options.onEvent(msg.event);
+            break;
+          case 'error':
+            finish(new WorkbenchApiError(msg.status, msg.code, msg.message, msg.retryable));
+            break;
+          case 'closed':
+            finish();
+            break;
+        }
+      };
+
+      const open = async () => {
+        try {
+          await this.#invoke('workbench_open_sse', { request, onEvent: channel });
+        } catch (err) {
+          finish(ipcError(err));
+        }
+      };
+      void open();
+    });
   }
 }

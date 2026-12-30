@@ -1,3 +1,5 @@
+import { connectSessionEventStream } from '../src/sse/reducer.js';
+import type { WorkbenchSseEvent } from '../src/types/events.js';
 import contract from '../../../contracts/workbench-v1.openapi.json';
 import { WorkbenchClient } from '../src/client.js';
 import { describe, expect, it, vi } from 'vitest';
@@ -377,5 +379,267 @@ describe('TauriIpcTransport.fetchJson', () => {
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(onUnauthorized).not.toHaveBeenCalled();
     expect(settled).not.toHaveBeenCalled();
+  });
+});
+
+describe('TauriIpcTransport.openEventStream', () => {
+  it('stays pending after invoke resolves until channel closes, delivering open and events including WatchCursorOutOfRange', async () => {
+    const { invoke, createChannel, channels } = createStubDeps();
+    invoke.mockResolvedValue(undefined);
+
+    const transport = new TauriIpcTransport({
+      invoke,
+      createChannel,
+      generateId: () => 'sse-1',
+    });
+    transport.setCredentials({ baseUrl: 'tauri://instance/ws_1', bearerToken: '' });
+
+    const controller = new AbortController();
+    const onOpen = vi.fn();
+    const events: WorkbenchSseEvent[] = [];
+    const onError = vi.fn();
+
+    let settled = false;
+    const streamPromise = transport
+      .openEventStream('/sessions/s1/events', {
+        lastEventId: '42',
+        signal: controller.signal,
+        onOpen,
+        onEvent: (ev) => events.push(ev),
+        onError,
+      })
+      .then(() => {
+        settled = true;
+      });
+
+    // Wait a couple of microtasks — openEventStream MUST remain pending!
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    expect(invoke).toHaveBeenCalledWith('workbench_open_sse', {
+      request: {
+        stream_id: 'sse-1',
+        instance_id: 'ws_1',
+        path: '/sessions/s1/events',
+        last_event_id: '42',
+      },
+      onEvent: channels[0],
+    });
+
+    channels[0]?.onmessage?.({ kind: 'open' });
+    expect(onOpen).toHaveBeenCalledTimes(1);
+
+    channels[0]?.onmessage?.({
+      kind: 'event',
+      event: {
+        schema_version: 'zen.workbench.events/v1',
+        session_id: 's1',
+        sequence_no: 43,
+        event_type: 'TurnDelta',
+        payload: { text: 'hello' },
+        recorded_at: '2026-12-30T10:00:00Z',
+      },
+    });
+    channels[0]?.onmessage?.({
+      kind: 'event',
+      event: {
+        schema_version: 'zen.workbench.events/v1',
+        session_id: '',
+        sequence_no: 0,
+        event_type: 'WatchCursorOutOfRange',
+        payload: {},
+        recorded_at: '',
+      },
+    });
+    expect(events).toHaveLength(2);
+    expect(events[1]?.event_type).toBe('WatchCursorOutOfRange');
+    expect(settled).toBe(false);
+
+    channels[0]?.onmessage?.({ kind: 'closed' });
+    await streamPromise;
+    expect(settled).toBe(true);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('calls workbench_close_sse on abort (including abort before invoke settles) without firing onError', async () => {
+    const { invoke, createChannel } = createStubDeps();
+    let resolveOpen!: () => void;
+    invoke.mockImplementation((cmd) => {
+      if (cmd === 'workbench_open_sse') {
+        return new Promise<void>((resolve) => {
+          resolveOpen = resolve;
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+
+    const transport = new TauriIpcTransport({
+      invoke,
+      createChannel,
+      generateId: () => 'sse-early-abort',
+    });
+    transport.setCredentials({ baseUrl: 'tauri://instance/ws_1', bearerToken: '' });
+
+    const controller = new AbortController();
+    const onError = vi.fn();
+    const streamPromise = transport.openEventStream('/sessions/s1/events', {
+      signal: controller.signal,
+      onEvent: () => {},
+      onError,
+    });
+
+    // Abort BEFORE workbench_open_sse invoke resolves
+    controller.abort();
+    await streamPromise;
+    resolveOpen();
+    await Promise.resolve();
+
+    expect(invoke).toHaveBeenCalledWith('workbench_close_sse', { streamId: 'sse-early-abort' });
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('propagates channel errors and triggers onUnauthorized on 401 workbench.unauthenticated', async () => {
+    const { invoke, createChannel, channels } = createStubDeps();
+    invoke.mockResolvedValue(undefined);
+    const onUnauthorized = vi.fn();
+
+    const transport = new TauriIpcTransport({
+      invoke,
+      createChannel,
+      onUnauthorized,
+      generateId: () => 'sse-401',
+    });
+    transport.setCredentials({ baseUrl: 'tauri://instance/ws_1', bearerToken: '' });
+
+    const controller = new AbortController();
+    const errors: WorkbenchApiError[] = [];
+    const p = transport.openEventStream('/sessions/s1/events', {
+      signal: controller.signal,
+      onEvent: () => {},
+      onError: (err) => errors.push(err),
+    });
+
+    channels[0]?.onmessage?.({
+      kind: 'error',
+      status: 401,
+      code: 'workbench.unauthenticated',
+      message: 'expired',
+      retryable: false,
+    });
+    await p;
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toBeInstanceOf(WorkbenchApiError);
+    expect(errors[0]?.status).toBe(401);
+    expect(onUnauthorized).toHaveBeenCalledWith('ws_1');
+  });
+
+  it('integrates with connectSessionEventStream without triggering reconnect storms while open', async () => {
+    const { invoke, createChannel, channels } = createStubDeps();
+    invoke.mockResolvedValue(undefined);
+
+    let seq = 0;
+    const transport = new TauriIpcTransport({
+      invoke,
+      createChannel,
+      generateId: () => `sse-conn-${++seq}`,
+    });
+    transport.setCredentials({ baseUrl: 'tauri://instance/ws_1', bearerToken: '' });
+
+    const controller = new AbortController();
+    const statuses: string[] = [];
+    const received: WorkbenchSseEvent[] = [];
+
+    const loop = connectSessionEventStream({
+      transport,
+      sessionId: 'sess-1',
+      signal: controller.signal,
+      onStatusChange: (s) => statuses.push(s),
+      onEvent: (ev) => received.push(ev),
+    });
+
+    await Promise.resolve();
+    channels[0]?.onmessage?.({ kind: 'open' });
+    channels[0]?.onmessage?.({
+      kind: 'event',
+      event: {
+        schema_version: 'zen.workbench.events/v1',
+        session_id: 'sess-1',
+        sequence_no: 7,
+        event_type: 'TurnDelta',
+        payload: { text: 'ok' },
+        recorded_at: '2026-12-30T10:00:00Z',
+      },
+    });
+
+    // Give microtasks a turn — must still be only 1 openEventStream call (no reconnect storm!)
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(channels).toHaveLength(1);
+    expect(received).toHaveLength(1);
+
+    controller.abort();
+    await loop;
+
+    expect(invoke).toHaveBeenCalledWith('workbench_close_sse', { streamId: 'sse-conn-1' });
+    expect(statuses.at(-1)).toBe('closed');
+  });
+
+  it('does not open IPC for aborted or unauthenticated streams', async () => {
+    const { invoke, createChannel } = createStubDeps();
+    const transport = new TauriIpcTransport({ invoke, createChannel });
+    const onError = vi.fn();
+    const options = { signal: AbortSignal.abort(), onEvent: vi.fn(), onError };
+    await transport.openEventStream('/events', options);
+    expect(onError).not.toHaveBeenCalled();
+    await transport.openEventStream('/events', { ...options, signal: new AbortController().signal });
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ status: 401 }));
+    expect(invoke).not.toHaveBeenCalled();
+    expect(createChannel).not.toHaveBeenCalled();
+  });
+
+  it('reports rejected open once, then ignores late messages and abort', async () => {
+    const { invoke, createChannel, channels } = createStubDeps();
+    invoke.mockRejectedValueOnce(new Error('offline'));
+    const transport = new TauriIpcTransport({ invoke, createChannel });
+    transport.setCredentials({ baseUrl: 'tauri://instance/ws', bearerToken: '' });
+    const controller = new AbortController();
+    const onError = vi.fn();
+    const onOpen = vi.fn();
+    const stream = transport.openEventStream('sessions/s/events', {
+      signal: controller.signal, onOpen, onEvent: vi.fn(), onError,
+    });
+    const deliver = channels[0]?.onmessage;
+    await stream;
+    deliver?.({ kind: 'open' });
+    controller.abort();
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({
+      status: 503, code: 'workbench.unavailable', message: 'offline', retryable: true,
+    }));
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke.mock.calls[0]?.[1]?.request).toMatchObject({ path: '/sessions/s/events' });
+  });
+
+  it('suppresses further IPC and callbacks on a superseded stream', async () => {
+    const { invoke, createChannel, channels } = createStubDeps();
+    invoke.mockResolvedValue(undefined);
+    const transport = new TauriIpcTransport({ invoke, createChannel });
+    transport.setCredentials({ baseUrl: 'tauri://instance/ws', bearerToken: '' });
+    const controller = new AbortController();
+    const options = {
+      signal: controller.signal, onOpen: vi.fn(), onEvent: vi.fn(), onError: vi.fn(),
+    };
+    const stream = transport.openEventStream('/events', options);
+    transport.markSuperseded();
+    channels[0]?.onmessage?.({ kind: 'open' });
+    await transport.openEventStream('/events', options);
+    channels[0]?.onmessage?.({ kind: 'closed' });
+    await stream;
+    controller.abort();
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(options.onOpen).not.toHaveBeenCalled();
+    expect(options.onError).not.toHaveBeenCalled();
   });
 });
