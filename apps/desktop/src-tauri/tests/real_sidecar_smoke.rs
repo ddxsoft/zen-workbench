@@ -292,6 +292,14 @@ async fn real_external_personal_process_reused_without_origin_403_and_survives_q
         .spawn()
         .unwrap();
     let pid = external.id().unwrap();
+    // Discovery is written before the real service has finished database
+    // initialization. Attach only after the unauthenticated static UI responds.
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(2))
+        .build()
+        .unwrap();
     let doc = timeout(WAIT, async {
         loop {
             assert!(
@@ -299,14 +307,18 @@ async fn real_external_personal_process_reused_without_origin_403_and_survives_q
                 "External sidecar exited before discovery"
             );
             if let Ok(doc) = read_workbench_discovery(&dir) {
-                break doc;
+                assert_eq!(doc.pid, pid);
+                let url = format!("http://{}/", doc.listen_addr);
+                if let Ok(reply) = http.get(url).send().await {
+                    assert_eq!(reply.status(), 200);
+                    break doc;
+                }
             }
             sleep(Duration::from_millis(50)).await;
         }
     })
     .await
     .unwrap();
-    assert_eq!(doc.pid, pid);
     assert!(doc.allowed_origins.is_empty());
     let info = open(&rt, &dir).await;
     assert_eq!(info.mode, SidecarMode::AttachedExternal);
