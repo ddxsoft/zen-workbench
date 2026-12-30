@@ -371,25 +371,35 @@ describe('DesktopApp with the shared workbench', () => {
     expect(native.streams.size).toBe(1);
   });
 
-  it('refreshes recents when removal finishes after switching, without disturbing the new session', async () => {
-    const native = host();
-    await launch(native);
-    const delayed = deferred<void>();
-    const finishRemoval = native.remove.getMockImplementation()!;
-    native.remove.mockImplementationOnce(async (id) => {
-      await delayed.promise;
-      await finishRemoval(id);
-    });
-    fireEvent.click(screen.getByRole('button', { name: /Workspace controls/ }));
-    fireEvent.click(screen.getByRole('button', { name: /Remove beta/ }));
-    act(() => native.emit('request-switch-workspace', { instance_id: 'ws_gamma' }));
-    await screen.findByText('gamma-session');
-    const live = [...native.streams.keys()];
-    await act(async () => delayed.resolve());
-    expect(screen.queryByRole('option', { name: 'beta' })).toBeNull();
-    expect(instanceSelect()).toHaveValue('ws_gamma');
-    expect([...native.streams.keys()]).toEqual(live);
-  });
+  it.each(['before', 'after'])(
+    'refreshes both recent lists when removal completes %s the new session mounts', async (when) => {
+      const native = host();
+      await launch(native);
+      const delayed = deferred<void>();
+      const finishRemoval = native.remove.getMockImplementation()!;
+      native.remove.mockImplementationOnce(async (id) => {
+        await delayed.promise;
+        await finishRemoval(id);
+      });
+      const selection = deferred<WorkspaceReadyPayload>();
+      native.select.mockImplementationOnce(() => selection.promise);
+      fireEvent.click(screen.getByRole('button', { name: /Workspace controls/ }));
+      fireEvent.click(screen.getByRole('button', { name: /Remove beta/ }));
+      act(() => native.emit('request-switch-workspace', { instance_id: 'ws_gamma' }));
+      const snapshot = native.ready('ws_gamma');
+      if (when === 'before') await act(async () => delayed.resolve());
+      await act(async () => selection.resolve(snapshot));
+      await screen.findByText('gamma-session');
+      const live = [...native.streams.keys()];
+      if (when === 'after') await act(async () => delayed.resolve());
+      expect(screen.queryByRole('option', { name: 'beta' })).toBeNull();
+      expect(instanceSelect()).toHaveValue('ws_gamma');
+      fireEvent.click(screen.getByRole('button', { name: /Workspace controls/ }));
+      expect(screen.queryByRole('button', { name: /Remove beta/ })).toBeNull();
+      expect(live).toHaveLength(1);
+      expect([...native.streams.keys()]).toEqual(live);
+    }
+  );
 
   it('offers other recent folders when native startup fails closed', async () => {
     const native = host();

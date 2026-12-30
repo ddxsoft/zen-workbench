@@ -143,6 +143,7 @@ function createSession(bridge: DesktopHostBridge, publish: (view: View) => void)
   let pending = 0;
   let syncing = false;
   let needsSync = false;
+  let mountedEpoch = 0;
 
   async function mutate<T>(operation: () => Promise<T>): Promise<T> {
     if (pending || syncing) needsSync = true;
@@ -156,7 +157,7 @@ function createSession(bridge: DesktopHostBridge, publish: (view: View) => void)
   }
 
   async function syncIfNeeded() {
-    if (!needsSync || syncing || pending || view.phase !== 'ready' || !workspace) return;
+    if (!needsSync || syncing || pending || mountedEpoch !== epoch || !workspace) return;
     syncing = true;
     needsSync = false;
     const turn = epoch;
@@ -220,7 +221,6 @@ function createSession(bridge: DesktopHostBridge, publish: (view: View) => void)
       return;
     }
     show({ phase: 'ready', epoch: turn, workspace, client, mountRegistry });
-    void syncIfNeeded();
   }
 
   async function run(request: Request) {
@@ -357,6 +357,13 @@ function createSession(bridge: DesktopHostBridge, publish: (view: View) => void)
 
   return {
     start, run, select, openFolder, removeRecent,
+    mounted(turn: number) {
+      // Wait until ZenWorkbenchApp has installed its initial registry. A
+      // faster list reply would otherwise be overwritten by initClient.
+      if (turn !== epoch) return;
+      mountedEpoch = turn;
+      void syncIfNeeded();
+    },
     disconnect(turn: number) {
       if (turn === epoch) failConnection(disconnected);
     },
@@ -375,13 +382,14 @@ function ReadyWorkbench({ view, session }: { view: ReadyView; session: Session }
   });
 
   useEffect(() => {
+    session.mounted(view.epoch);
     // The shared component cleans up the preconnected stream when StrictMode
     // replays effects. Restore only a missing stream belonging to this client.
     const state = useWorkbenchStore.getState();
     if (state.client === client && state.connected && state.activeSessionId && !state.streamAbort) {
       void state.selectSession(state.activeSessionId);
     }
-  }, [client]);
+  }, [client, session, view.epoch]);
 
   return (
     <ZenWorkbenchApp
