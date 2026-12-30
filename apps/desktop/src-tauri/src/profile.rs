@@ -161,6 +161,47 @@ fn valid_origin(s: &str) -> bool {
     }
 }
 
+// Match zen-agent-domain's local_workbench static directory syntax before
+// patching a profile. Resolution and filesystem checks belong to the engine.
+fn valid_static_dir(raw: &str) -> bool {
+    let path = Path::new(raw);
+    if raw.is_empty()
+        || raw.len() > 512
+        || raw.trim() != raw
+        || raw.chars().any(char::is_control)
+        || raw.starts_with("//")
+        || raw.starts_with(r"\\")
+        || (!path.is_absolute() && raw.contains(['\\', ':']))
+        || path
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+    {
+        return false;
+    }
+    // Windows ignores alternate streams and trailing dots/spaces in names.
+    let lower = raw.to_ascii_lowercase();
+    let mut last = "";
+    for part in lower.split(['/', '\\']) {
+        let name = part
+            .split(':')
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches(['.', ' ']);
+        if name.is_empty() {
+            continue;
+        }
+        if matches!(name, ".zen-agent" | ".git" | ".ssh" | ".env") || name.starts_with(".env.") {
+            return false;
+        }
+        last = name;
+    }
+    !matches!(
+        last,
+        "id_rsa" | "id_ed25519" | "credentials" | "credentials.json" | "token" | "workbench.json"
+    ) && !last.starts_with("secrets.")
+        && !last.starts_with(".workbench.json.tmp.")
+}
+
 pub(crate) fn validate_existing_profile(ws: &Path) -> DesktopResult<()> {
     check_file(&profile_dir_for_workspace(ws), true)?;
     let path = service_json_path(ws);
@@ -231,7 +272,7 @@ fn service_patch(path: &Path) -> DesktopResult<Option<Value>> {
     }
     let has_static = match obj.get("static_dir") {
         None | Some(Value::Null) => false,
-        Some(Value::String(s)) if !s.trim().is_empty() => true,
+        Some(Value::String(s)) if valid_static_dir(s) => true,
         _ => return Err(invalid()),
     };
     let has_origins = match obj.get("allowed_origins") {
@@ -256,6 +297,8 @@ fn service_patch(path: &Path) -> DesktopResult<Option<Value>> {
 }
 
 pub fn ensure_workspace_profile_ready(ws: &Path, bin: &Path) -> DesktopResult<PathBuf> {
+    // Both the child cwd and --root-dir must point to the same directory.
+    let ws = dunce::canonicalize(ws)?;
     // The pool awaits prepare_profile directly with its shutdown token.
     // Keep the public sync entry point usable even on a Tokio thread.
     let run = || {
@@ -263,7 +306,7 @@ pub fn ensure_workspace_profile_ready(ws: &Path, bin: &Path) -> DesktopResult<Pa
             .enable_all()
             .build()?
             .block_on(prepare_profile(
-                ws,
+                &ws,
                 bin,
                 &tokio_util::sync::CancellationToken::new(),
             ))
@@ -322,6 +365,39 @@ mod tests {
                 "desktop.invalid_service_config"
             );
             assert_eq!(fs::read_to_string(&file).unwrap(), cfg);
+        }
+    }
+    #[test]
+    fn invalid_static_paths_are_rejected_before_patching() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("service.json");
+        for path in [
+            "../dist",
+            "ui/../index",
+            "dist ",
+            " ui",
+            "ui\0dist",
+            "//remote/ui",
+            r"\\fileserver\dir",
+            r"ui\relative",
+            "drive:relative",
+            ".zen-agent/other",
+            "src/.Git./ui",
+            ".ssh",
+            ".env.dev",
+            "ui/credentials.json",
+            &"a".repeat(513),
+        ] {
+            let mut doc = valid();
+            doc["local_workbench"] = json!({"static_dir": path});
+            let bytes = serde_json::to_vec_pretty(&doc).unwrap();
+            fs::write(&file, &bytes).unwrap();
+            assert_eq!(
+                validate_and_prepare_service_json(&file).unwrap_err().code,
+                "desktop.invalid_service_config",
+                "unexpected error for {path:?}"
+            );
+            assert_eq!(fs::read(&file).unwrap(), bytes);
         }
     }
     #[test]

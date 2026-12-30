@@ -563,3 +563,17 @@ async fn synchronous_profile_api_can_be_called_from_a_runtime() {
     .unwrap();
     assert!(profile.join("service.json").is_file());
 }
+
+#[test]
+fn relative_profile_root_is_resolved_once() {
+    let root = tempfile::tempdir_in(".").unwrap();
+    let relative = Path::new(root.path().file_name().unwrap());
+    let profile = zen_workbench_desktop_lib::profile::ensure_workspace_profile_ready(
+        relative,
+        Path::new(BIN),
+    )
+    .unwrap();
+    assert!(profile.join("service.json").is_file());
+    assert!(root.path().join(".zen-agent/service.json").is_file());
+    assert!(!root.path().join(relative).exists());
+}
