@@ -2,7 +2,15 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { OctagonX, Send, Square } from 'lucide-react';
 import { useWorkbenchStore } from '../../store/workbenchStore.js';
 
-export function TurnComposer() {
+export function TurnComposer({ embedded = false, canSubmit = true } = {}) {
+  const host = useWorkbenchStore((s) => s.host);
+  const restoring = useWorkbenchStore((s) => Boolean(s.activeSessionId && !s.activeSession));
+  const readOnly = !canSubmit || (embedded && restoring);
+  const waiting = useWorkbenchStore((s) => embedded && (
+    s.pendingApprovals.length > 0 || !!s.pendingInteraction?.interaction ||
+    ['QUEUED', 'PLANNED', 'EXECUTING', 'WAITING_TOOL', 'WAITING_APPROVAL', 'WAITING_INTERACTION']
+      .includes(s.activeSession?.latest_task_lifecycle_state ?? '')
+  ));
   const client = useWorkbenchStore((s) => s.client);
   const activeSessionId = useWorkbenchStore((s) => s.activeSessionId);
   const skillCatalog = useWorkbenchStore((s) => s.skillCatalog);
@@ -23,27 +31,39 @@ export function TurnComposer() {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const text = prompt.trim();
-    if (!client || !text) return;
+    if (!client || !text || readOnly || submitting || waiting) return;
     setSubmitting(true);
+    let prepared: string | undefined;
     try {
+      // Capture the host context before creating a session can yield to the user.
+      const body = host?.().prepareTurn?.(text) ?? {
+        prompt: text,
+        interaction_capabilities: ['question', 'plan_review'],
+        ...(!embedded && {
+          skill_names: selectedSkill ? [selectedSkill] : undefined,
+          subagent_preset: subagentPreset || undefined,
+        }),
+      };
+      prepared = 'turn_id' in body ? body.turn_id ?? undefined : undefined;
       let sid = activeSessionId;
       if (!sid) {
-        const created = await createSession(text.slice(0, 48));
+        const created = await createSession(embedded ? undefined : text.slice(0, 48));
         sid = created?.session_id ?? null;
       }
-      if (!sid) return;
-      const res = await client.submitTurn(sid, {
-        prompt: text,
-        skill_names: selectedSkill ? [selectedSkill] : undefined,
-        interaction_capabilities: ['question', 'plan_review'],
-        subagent_preset: subagentPreset || undefined,
-      });
+      const current = useWorkbenchStore.getState();
+      if (!sid || host !== current.host || host?.().canSubmit === false || !current.connected ||
+          current.activeSessionId !== sid || current.sessionMissing || current.activeSession?.lifecycle_state === 'INTERRUPTED') return;
+      const res = await client.submitTurn(sid, body);
+      if (host !== useWorkbenchStore.getState().host || sid !== useWorkbenchStore.getState().activeSessionId) return;
+      prepared = undefined;
+      host?.().onTurnAccepted?.(res.turn_id);
       setActiveTurnId(res.turn_id);
       setPrompt('');
       await refreshActiveSession();
     } catch (err) {
-      reportError(err, 'Failed to submit turn');
+      if (host === useWorkbenchStore.getState().host) reportError(err, 'Failed to submit turn');
     } finally {
+      if (prepared && host === useWorkbenchStore.getState().host) host?.().onTurnRejected?.(prepared);
       setSubmitting(false);
     }
   };
@@ -76,7 +96,7 @@ export function TurnComposer() {
       className="border-t border-slate-200 bg-white px-3 py-2.5"
     >
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <div className="flex flex-wrap items-center gap-1.5">
+        {!embedded && <div className="flex flex-wrap items-center gap-1.5">
           <select
             aria-label="Subagent Preset"
             value={subagentPreset}
@@ -104,9 +124,9 @@ export function TurnComposer() {
               ))}
             </select>
           )}
-        </div>
+        </div>}
         <div className="flex items-center gap-1.5">
-          {activeTurnId && (
+          {!readOnly && activeTurnId && (
             <button
               type="button"
               onClick={() => void handleCancelTurn()}
@@ -116,7 +136,7 @@ export function TurnComposer() {
               <span>Cancel Turn</span>
             </button>
           )}
-          {activeSessionId && (
+          {!readOnly && activeSessionId && (
             <button
               type="button"
               onClick={() => void handleInterrupt()}
@@ -131,15 +151,16 @@ export function TurnComposer() {
 
       <div className="flex gap-2">
         <textarea
+          disabled={readOnly}
           rows={2}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           placeholder="Send a message to zen-personal..."
-          className="flex-1 resize-none rounded-md border border-slate-300 px-3 py-2 text-xs focus:border-slate-900 focus:outline-none"
+          className="min-w-0 flex-1 resize-none rounded-md border border-slate-300 px-3 py-2 text-xs focus:border-slate-900 focus:outline-none"
         />
         <button
           type="submit"
-          disabled={submitting || !prompt.trim()}
+          disabled={readOnly || waiting || submitting || !prompt.trim()}
           className="inline-flex items-center gap-1.5 self-end rounded-md bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
         >
           <Send className="h-3.5 w-3.5" />

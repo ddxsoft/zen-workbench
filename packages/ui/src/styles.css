@@ -1,0 +1,10 @@
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@source "./**/*.{ts,tsx}";
+
+@theme {
+  --animate-pulse: zen-workbench-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  @keyframes zen-workbench-pulse {
+    50% { opacity: 0.5; }
+  }
+}

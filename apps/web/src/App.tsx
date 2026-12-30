@@ -15,6 +15,7 @@ export function App({ client, initialCredentials, defaultBaseUrl }: AppProps) {
     return (
       <ZenCopilotPanel
         client={client}
+        embedded={params.get('embedded') === '1'}
         initialCredentials={initialCredentials}
         defaultBaseUrl={defaultBaseUrl}
         externalScope={externalScope}
