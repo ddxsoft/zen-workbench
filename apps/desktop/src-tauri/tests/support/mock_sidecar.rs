@@ -146,6 +146,12 @@ fn respond(
         match path.split('?').next().unwrap() {
             "/capabilities" => json!({"workspace_id":workspace,"grpc_port":grpc}),
             "/sessions" => {
+                if profile.join("pause_probe").exists() {
+                    fs::write(profile.join("probing"), "")?;
+                    while profile.join("pause_probe").exists() {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                }
                 if profile.join("slow").exists() {
                     std::thread::sleep(Duration::from_secs(2));
                 }

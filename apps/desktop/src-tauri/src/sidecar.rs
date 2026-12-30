@@ -25,7 +25,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{broadcast, Mutex, RwLock, Semaphore},
+    sync::{broadcast, Mutex, OwnedSemaphorePermit, RwLock, RwLockWriteGuard, Semaphore},
     time::{sleep, timeout, Instant},
 };
 use tokio_util::sync::CancellationToken;
@@ -160,6 +160,9 @@ impl SidecarSlot {
     }
 }
 
+// Busy engines can defer eviction, but can never exhaust unbounded resources.
+const BUSY_HEADROOM: usize = 2;
+
 pub struct SidecarPool {
     bin: PathBuf,
     max: usize,
@@ -170,6 +173,7 @@ pub struct SidecarPool {
     locks: Mutex<HashMap<String, Weak<Mutex<()>>>>,
     pub active_instance_id: Arc<RwLock<Option<String>>>,
     lifecycle: RwLock<()>,
+    startups: RwLock<()>,
     eviction: Mutex<()>,
     shutdown: CancellationToken,
     next_epoch: AtomicU64,
@@ -215,13 +219,14 @@ impl SidecarPool {
             bin,
             max,
             next_epoch: AtomicU64::new(0),
-            permits: Arc::new(Semaphore::new(max + 2)),
+            permits: Arc::new(Semaphore::new(max + BUSY_HEADROOM)),
             client,
             sse_registry,
             slots: Mutex::default(),
             locks: Mutex::default(),
             active_instance_id: Arc::default(),
             lifecycle: RwLock::default(),
+            startups: RwLock::default(),
             eviction: Mutex::default(),
             shutdown: CancellationToken::new(),
             events: broadcast::channel(64).0,
@@ -333,22 +338,56 @@ impl SidecarPool {
         }
     }
 
+    async fn register(
+        &self,
+        mut connection: SlotSnapshot,
+        ownership: SidecarOwnership,
+    ) -> SlotSnapshot {
+        let id = connection.instance_id.clone();
+        connection.epoch = self.next_epoch.fetch_add(1, Ordering::Relaxed);
+        let mut slots = self.slots.lock().await;
+        slots.insert(
+            id.clone(),
+            SidecarSlot {
+                first_epoch: connection.epoch,
+                connection: connection.clone(),
+                ownership,
+                last_used: Instant::now(),
+            },
+        );
+        *self.active_instance_id.write().await = Some(id);
+        connection
+    }
+
+    // External engines can become ready while we wait for capacity. Never patch
+    // their service.json, take a permit for them, or reject them as over capacity.
+    async fn try_attach(&self, ws: &Path) -> DesktopResult<Option<SlotSnapshot>> {
+        if self.shutdown.is_cancelled() {
+            return Err(DesktopError::cancelled("Shutdown during startup"));
+        }
+        let doc = discover_if_present(ws)?;
+        let ready = crate::profile::validate_external_profile_read_only(ws)?;
+        if let Some(doc) = doc.filter(|_| ready) {
+            if let Some(slot) = self.probe(ws, doc, SidecarMode::AttachedExternal).await {
+                let slot = self
+                    .register(slot, SidecarOwnership::AttachedExternal)
+                    .await;
+                self.notify(&slot, "ready", None).await;
+                return Ok(Some(slot));
+            }
+        }
+        Ok(None)
+    }
+
     async fn start(
         &self,
         ws: &Path,
         profile: &Path,
+        permit: OwnedSemaphorePermit,
     ) -> DesktopResult<(SlotSnapshot, SidecarOwnership)> {
         if let Some(slot) = self.external(ws).await? {
             return Ok((slot, SidecarOwnership::AttachedExternal));
         }
-        if self.permits.available_permits() == 0 {
-            self.reap_idle().await;
-        }
-        let permit = self
-            .permits
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| DesktopError::busy("All workspace engines are busy"))?;
         let mut child = ManagedChildHandle::spawn(&self.bin, profile, permit).await?;
         let pid = child.child.id().unwrap();
         let startup = timeout(Duration::from_secs(15), async {
@@ -435,22 +474,14 @@ impl SidecarPool {
         {
             // An explicit restart must never convert an external engine to managed.
             crate::profile::validate_existing_profile(&ws)?;
-            let mut slot = self
+            let slot = self
                 .external(&ws)
                 .await?
                 .ok_or_else(|| DesktopError::unavailable("External workspace is offline"))?;
-            slot.epoch = self.next_epoch.fetch_add(1, Ordering::Relaxed);
             self.sse_registry.cancel_for_instance(&id);
-            self.slots.lock().await.insert(
-                id.clone(),
-                SidecarSlot {
-                    first_epoch: slot.epoch,
-                    connection: slot.clone(),
-                    ownership: SidecarOwnership::AttachedExternal,
-                    last_used: Instant::now(),
-                },
-            );
-            *self.active_instance_id.write().await = Some(id);
+            let slot = self
+                .register(slot, SidecarOwnership::AttachedExternal)
+                .await;
             self.notify(&slot, "ready", None).await;
             return Ok(slot);
         }
@@ -495,50 +526,42 @@ impl SidecarPool {
             }
             self.remove(&id).await;
         }
-        // Prefer read-only attachment when an external engine is already alive,
-        // without mutating the external user's service.json.
-        if !restart {
-            if let Some(doc) = discovery {
-                if crate::profile::validate_external_profile_read_only(&ws)? {
-                    if let Some(mut connection) =
-                        self.probe(&ws, doc, SidecarMode::AttachedExternal).await
-                    {
-                        connection.epoch = self.next_epoch.fetch_add(1, Ordering::Relaxed);
-                        {
-                            let mut slots = self.slots.lock().await;
-                            slots.insert(
-                                id.clone(),
-                                SidecarSlot {
-                                    first_epoch: connection.epoch,
-                                    connection: connection.clone(),
-                                    ownership: SidecarOwnership::AttachedExternal,
-                                    last_used: Instant::now(),
-                                },
-                            );
-                            *self.active_instance_id.write().await = Some(id);
-                        }
-                        self.notify(&connection, "ready", None).await;
-                        return Ok(connection);
-                    }
-                }
+        // Keep normal launches parallel. At capacity, wait for in-flight
+        // launches to publish their slots before looking for idle candidates.
+        let launch = self.startups.read().await;
+        if let Some(slot) = self.try_attach(&ws).await? {
+            return Ok(slot);
+        }
+        let regular = self
+            .permits
+            .clone()
+            .try_acquire_owned()
+            .ok()
+            .filter(|_| self.permits.available_permits() >= BUSY_HEADROOM);
+        let (launch, permit) = if let Some(permit) = regular {
+            (launch, permit)
+        } else {
+            drop(launch);
+            let exclusive = self.startups.write().await;
+            if let Some(slot) = self.try_attach(&ws).await? {
+                return Ok(slot);
             }
-        }
+            self.reap_idle_to(self.max - 1).await;
+            if let Some(slot) = self.try_attach(&ws).await? {
+                return Ok(slot);
+            }
+            let permit = self
+                .permits
+                .clone()
+                .try_acquire_owned()
+                .map_err(|_| DesktopError::busy("All workspace engines are busy"))?;
+            (RwLockWriteGuard::downgrade(exclusive), permit)
+        };
+        // The reservation covers init-profile, serve and publication.
         let profile = prepare_profile(&ws, &self.bin, &self.shutdown).await?;
-        let (mut connection, ownership) = self.start(&ws, &profile).await?;
-        connection.epoch = self.next_epoch.fetch_add(1, Ordering::Relaxed);
-        {
-            let mut slots = self.slots.lock().await;
-            slots.insert(
-                id.clone(),
-                SidecarSlot {
-                    first_epoch: connection.epoch,
-                    connection: connection.clone(),
-                    ownership,
-                    last_used: Instant::now(),
-                },
-            );
-            *self.active_instance_id.write().await = Some(id);
-        }
+        let (connection, ownership) = self.start(&ws, &profile, permit).await?;
+        let connection = self.register(connection, ownership).await;
+        drop(launch);
         self.reap_idle().await;
         self.notify(&connection, "ready", None).await;
         Ok(connection)
@@ -664,38 +687,57 @@ impl SidecarPool {
         }
     }
     pub async fn reap_idle(&self) {
+        self.reap_idle_to(self.max).await;
+    }
+    async fn reap_idle_to(&self, target: usize) {
         let _eviction = self.eviction.lock().await;
-        let mut excess = self.summary().await.managed_count.saturating_sub(self.max);
-        if excess == 0 {
-            return;
-        }
-        let active = self.active_instance_id.read().await.clone();
-        let mut candidates: Vec<_> = self
-            .slots
-            .lock()
-            .await
-            .values()
-            .filter(|s| {
-                s.connection.mode == SidecarMode::Managed
-                    && Some(&s.connection.instance_id) != active.as_ref()
-            })
-            .map(|s| (s.last_used, s.connection.clone()))
-            .collect();
-        candidates.sort_by_key(|(t, _)| *t);
         let mut deferred = Vec::new();
-        for (last, snap) in candidates {
+        // Probes yield. Refresh the active ID and LRU ordering after each one,
+        // and bound retries if a caller keeps touching a candidate.
+        for _ in 0..2 * (self.max + BUSY_HEADROOM) {
+            let candidate = {
+                let slots = self.slots.lock().await;
+                let active = self.active_instance_id.read().await;
+                let managed = slots
+                    .values()
+                    .filter(|s| s.connection.mode == SidecarMode::Managed);
+                if managed.clone().count() <= target {
+                    break;
+                }
+                managed
+                    .filter(|s| {
+                        Some(&s.connection.instance_id) != active.as_ref()
+                            && !deferred.contains(&s.connection.instance_id)
+                    })
+                    .min_by_key(|s| s.last_used)
+                    .map(|s| (s.last_used, s.connection.clone()))
+            };
+            let Some((last, snap)) = candidate else { break };
             let id = &snap.instance_id;
-            if self.probe_slot_busy(&snap).await {
+            let busy = tokio::select! {
+                biased;
+                _ = self.shutdown.cancelled() => return,
+                busy = self.probe_slot_busy(&snap) => busy,
+            };
+            if busy {
                 deferred.push(id.clone());
                 continue;
             }
             let removed = {
                 let mut slots = self.slots.lock().await;
+                if slots
+                    .values()
+                    .filter(|s| s.connection.mode == SidecarMode::Managed)
+                    .count()
+                    <= target
+                {
+                    break;
+                }
                 if self.active_instance_id.read().await.as_ref() == Some(id)
                     || self.sse_registry.count(id) != 0
                     || !slots
                         .get(id)
-                        .is_some_and(|s| s.last_used == last && s.connection.pid == snap.pid)
+                        .is_some_and(|s| s.last_used == last && s.connection.epoch == snap.epoch)
                 {
                     continue;
                 }
@@ -703,17 +745,17 @@ impl SidecarPool {
             };
             if let Some(slot) = removed {
                 self.drain(slot).await;
-                excess -= 1;
-                if excess == 0 {
-                    break;
-                }
             }
         }
-        for slot in self.slots.lock().await.values_mut() {
-            slot.connection.pending_eviction = deferred
-                .iter()
-                .take(excess)
-                .any(|id| *id == slot.connection.instance_id);
+        // Only published engines contribute to pending evictions.
+        if target == self.max {
+            let excess = self.summary().await.managed_count.saturating_sub(target);
+            for slot in self.slots.lock().await.values_mut() {
+                slot.connection.pending_eviction = deferred
+                    .iter()
+                    .take(excess)
+                    .any(|id| *id == slot.connection.instance_id);
+            }
         }
     }
     pub async fn reap_crashed(&self) {

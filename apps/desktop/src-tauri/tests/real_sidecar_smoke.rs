@@ -230,7 +230,20 @@ async fn real_lru_cap_2_evicts_third_workspace_cleanly() {
     let old = read_workbench_discovery(&a).unwrap().pid;
     open(&rt, &b).await;
     let second = read_workbench_discovery(&b).unwrap().pid;
-    open(&rt, &c).await;
+    let launch = open(&rt, &c);
+    tokio::pin!(launch);
+    let mut overlap = false;
+    loop {
+        tokio::select! {
+            _ = &mut launch => break,
+            _ = sleep(Duration::from_millis(5)) => {
+                if let Ok(starting) = read_workbench_discovery(&c) {
+                    overlap |= is_pid_alive(starting.pid) && is_pid_alive(old) && is_pid_alive(second);
+                }
+            }
+        }
+    }
+    assert!(!overlap, "three idle managed engines ran at once");
     assert!(!is_pid_alive(old));
     assert!(is_pid_alive(second));
     assert!(!a.join(".zen-agent/runtime/workbench.json").exists());

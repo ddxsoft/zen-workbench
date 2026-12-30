@@ -105,6 +105,159 @@ async fn lru_evicts_oldest_idle_managed_slot_at_cap_2() {
     p.shutdown_all().await;
 }
 #[tokio::test]
+async fn lru_frees_an_idle_slot_before_starting_the_next_child() {
+    for (stall, marker) in [("stall", "init.pid"), ("stall_serve", "serve.pid")] {
+        let root = tempfile::tempdir().unwrap();
+        let p = pool();
+        let first = p.ensure_workspace(&ws(root.path(), 1)).await.unwrap();
+        let active = p.ensure_workspace(&ws(root.path(), 2)).await.unwrap();
+        let third = ws(root.path(), 3);
+        fs::write(third.join(stall), "").unwrap();
+
+        // Observe the new process before it is ready or published in the pool.
+        let observe = async {
+            let pid = timeout(Duration::from_secs(5), async {
+                loop {
+                    if let Some(pid) = fs::read_to_string(third.join(marker))
+                        .ok()
+                        .and_then(|s| s.parse::<u32>().ok())
+                    {
+                        break pid;
+                    }
+                    sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            let alive = [first.pid, active.pid, pid].map(is_pid_alive);
+            p.shutdown_all().await;
+            alive
+        };
+        let (res, alive) = tokio::join!(p.ensure_workspace(&third), observe);
+        assert_eq!(alive, [false, true, true], "process overlap at {marker}");
+        assert_eq!(res.unwrap_err().code, "desktop.cancelled");
+    }
+}
+
+async fn wait_for_marker(path: PathBuf) {
+    timeout(Duration::from_secs(5), async {
+        while !path.exists() {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("mock sidecar never reached the expected startup phase");
+}
+
+#[tokio::test]
+async fn lru_rechecks_the_active_workspace_if_it_changes_during_a_probe() {
+    let root = tempfile::tempdir().unwrap();
+    let p = pool();
+    let [a, b, c] = [1, 2, 3].map(|n| ws(root.path(), n));
+    let first = p.ensure_workspace(&a).await.unwrap();
+    let second = p.ensure_workspace(&b).await.unwrap();
+    let pause = a.join(".zen-agent/pause_probe");
+    fs::write(&pause, "").unwrap();
+    fs::write(c.join("stall_serve"), "").unwrap();
+    let switch = async {
+        wait_for_marker(a.join(".zen-agent/probing")).await;
+        let cached = p.ensure_workspace(&a).await.unwrap();
+        assert_eq!(cached.pid, first.pid);
+        fs::remove_file(pause).unwrap();
+        wait_for_marker(c.join("serve.pid")).await;
+        let alive = [first.pid, second.pid].map(is_pid_alive);
+        p.shutdown_all().await;
+        alive
+    };
+    let (res, alive) = tokio::join!(p.ensure_workspace(&c), switch);
+    assert_eq!(res.unwrap_err().code, "desktop.cancelled");
+    assert_eq!(alive, [true, false], "reclaim the newly inactive engine");
+}
+
+#[tokio::test]
+async fn lru_shutdown_cancels_queued_starts_without_repeating_slow_probes() {
+    let root = tempfile::tempdir().unwrap();
+    let p = pool();
+    let [a, b, c] = [1, 2, 3].map(|n| ws(root.path(), n));
+    p.ensure_workspace(&a).await.unwrap();
+    p.ensure_workspace(&b).await.unwrap();
+    fs::write(a.join(".zen-agent/slow"), "").unwrap();
+    fs::write(c.join("stall"), "").unwrap();
+    let queue = async {
+        wait_for_marker(c.join("init.pid")).await;
+        let dirs: Vec<_> = (4..=11).map(|n| ws(root.path(), n)).collect();
+        let starts = futures_util::future::join_all(dirs.iter().map(|dir| p.ensure_workspace(dir)));
+        let (results, stopped) =
+            tokio::join!(biased; starts, timeout(Duration::from_secs(2), p.shutdown_all()));
+        stopped.expect("shutdown waited for each queued start to re-probe");
+        for result in results {
+            assert_eq!(result.unwrap_err().code, "desktop.cancelled");
+        }
+    };
+    let (res, _) = tokio::join!(p.ensure_workspace(&c), queue);
+    assert_eq!(res.unwrap_err().code, "desktop.cancelled");
+}
+
+#[tokio::test]
+async fn lru_preserves_an_external_profile_published_during_admission() {
+    let root = tempfile::tempdir().unwrap();
+    let p = pool();
+    let [a, b, c] = [1, 2, 3].map(|n| ws(root.path(), n));
+    p.ensure_workspace(&a).await.unwrap();
+    p.ensure_workspace(&b).await.unwrap();
+    let pause = a.join(".zen-agent/pause_probe");
+    fs::write(&pause, "").unwrap();
+    let service = c.join(".zen-agent/service.json");
+    let raw = r#"{"auth":{"mode":"local_dev_single_user"},"local_workbench":{"enabled":true,"static_dir":"/fake"}}"#;
+    let publish_external = async {
+        wait_for_marker(a.join(".zen-agent/probing")).await;
+        let child = external(&c).await;
+        fs::write(&service, raw).unwrap();
+        fs::remove_file(pause).unwrap();
+        child
+    };
+    let (slot, mut child) = tokio::join!(p.ensure_workspace(&c), publish_external);
+    let slot = slot.unwrap();
+    assert_eq!(slot.mode, SidecarMode::AttachedExternal);
+    assert_eq!(Some(slot.pid), child.id());
+    p.shutdown_all().await;
+    assert!(child.try_wait().unwrap().is_none());
+    child.kill().await.unwrap();
+    assert_eq!(fs::read_to_string(service).unwrap(), raw);
+}
+
+#[tokio::test]
+async fn lru_counts_concurrent_cold_starts_against_the_idle_limit() {
+    let root = tempfile::tempdir().unwrap();
+    let p = pool();
+    let mut events = p.subscribe();
+    let dirs = [1, 2, 3, 4].map(|n| ws(root.path(), n));
+    let launches = dirs.iter().map(|dir| p.ensure_workspace(dir));
+    let slots = futures_util::future::try_join_all(launches).await.unwrap();
+    let peak = std::iter::from_fn(|| events.try_recv().ok())
+        .map(|event| event.sidecar_summary.managed_count)
+        .max();
+    assert_eq!(peak, Some(2));
+    assert_eq!(slots.iter().filter(|s| is_pid_alive(s.pid)).count(), 2);
+    p.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn lru_validates_a_new_profile_before_reclaiming_any_engine() {
+    let root = tempfile::tempdir().unwrap();
+    let p = pool();
+    let one = p.ensure_workspace(&ws(root.path(), 1)).await.unwrap();
+    let two = p.ensure_workspace(&ws(root.path(), 2)).await.unwrap();
+    let dir = ws(root.path(), 3);
+    let profile = external_profile(&dir);
+    fs::write(profile.join("service.json"), "{").unwrap();
+    let err = p.ensure_workspace(&dir).await.unwrap_err();
+    assert_eq!(err.code, "desktop.invalid_service_config");
+    assert!(is_pid_alive(one.pid) && is_pid_alive(two.pid));
+    p.shutdown_all().await;
+}
+
+#[tokio::test]
 async fn busy_aware_lru_defers_eviction_when_non_active_slot_is_busy() {
     let root = tempfile::tempdir().unwrap();
     let p = pool();
