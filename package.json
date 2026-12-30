@@ -7,6 +7,8 @@
   "scripts": {
     "check:contract": "node scripts/check-contract.mjs",
     "stage:sidecar": "node scripts/stage-sidecar.mjs",
+    "desktop:dev": "pnpm --filter @zen-agent/workbench-desktop dev",
+    "desktop:build:ui": "pnpm --filter @zen-agent/workbench-desktop build",
     "desktop:test:rust": "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --features test-mock-sidecar",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
