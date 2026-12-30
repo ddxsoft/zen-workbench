@@ -82,19 +82,30 @@ function host() {
   const streams = new Map<string, TauriChannelLike<TauriSseChannelMessage>>();
   const calls: Array<[string, Record<string, unknown>?]> = [];
   const requests = vi.fn(async (request: TauriWorkbenchFetchRequest) => response(request));
-  let records = [recent('alpha'), recent('beta')];
+  let records = [recent('alpha'), recent('beta'), recent('gamma')];
   let activeId = 'ws_alpha';
-  function ready(id: string): WorkspaceReadyPayload {
+  function persist(id: string): WorkspaceReadyPayload {
     const record = recent(id.slice(3));
     record.mode = 'managed';
-    activeId = id;
     records = [record, ...records.filter((entry) => entry.instance_id !== id)];
     return { ...record, workspace_id: id.slice(3), recent_workspaces: records, sidecar_summary: summary };
+  }
+  function ready(id: string) {
+    activeId = id;
+    return persist(id);
   }
   const bootstrap = vi.fn(async () => ({
     active_workspace: ready('ws_alpha'), recent_workspaces: records, sidecar_summary: summary,
   }));
-  const select = vi.fn(async (id: string) => ready(id));
+  const select = vi.fn(async (id: string) => {
+    if (!records.some((item) => item.instance_id === id)) {
+      throw { code: 'desktop.invalid_request', message: 'Unknown workspace', retryable: false };
+    }
+    return ready(id);
+  });
+  const remove = vi.fn(async (id: string) => {
+    records = records.filter((item) => item.instance_id !== id);
+  });
   const open = vi.fn(async (path: string) => ready('ws_' + path.split('/').at(-1)));
   const pickDirectory = vi.fn(async (): Promise<string | null> => '/work/new');
   const listen = async <T,>(name: string, handler: (event: { payload: T }) => void) => {
@@ -110,9 +121,7 @@ function host() {
       case 'desktop_switch_workspace': return select(String(args.instanceId));
       case 'desktop_restart_workspace': return ready(String(args.instanceId));
       case 'desktop_open_workspace': return open(String(args.path));
-      case 'desktop_remove_recent_workspace':
-        records = records.filter((item) => item.instance_id !== args.instanceId);
-        return;
+      case 'desktop_remove_recent_workspace': return remove(String(args.instanceId));
       case 'desktop_list_workspaces':
         return { active_instance_id: activeId, recent_workspaces: records, sidecar_summary: summary };
       case 'workbench_fetch':
@@ -148,7 +157,7 @@ function host() {
   }
   return {
     bridge, bootstrap, calls, emit, listeners, open, pickDirectory,
-    ready, requests, select, status, streams,
+    persist, ready, remove, requests, select, status, streams,
   };
 }
 
@@ -312,6 +321,73 @@ describe('DesktopApp with the shared workbench', () => {
     await act(async () => pending.resolve(stale));
     expect(native.select.mock.calls).toEqual([['ws_beta'], ['ws_gamma']]);
     expect(instanceSelect()).toHaveValue('ws_gamma');
+  });
+
+  it('restores the latest selection if the stale activation landed before the latest IPC reply', async () => {
+    const native = host();
+    await launch(native);
+    const beta = deferred<WorkspaceReadyPayload>();
+    const gamma = deferred<WorkspaceReadyPayload>();
+    native.select.mockImplementationOnce(() => beta.promise).mockImplementationOnce(() => gamma.promise);
+    fireEvent.change(instanceSelect(), { target: { value: 'ws_beta' } });
+    act(() => native.emit('request-switch-workspace', { instance_id: 'ws_gamma' }));
+    const latest = native.ready('ws_gamma');
+    await act(async () => beta.resolve(native.ready('ws_beta')));
+    await act(async () => gamma.resolve(latest));
+    await screen.findByText('gamma-session');
+    expect((await native.bridge.listWorkspaces()).active_instance_id).toBe('ws_gamma');
+    expect(instanceSelect()).toHaveValue('ws_gamma');
+    expect(native.streams.size).toBe(1);
+  });
+
+  it('repairs a stale last folder even when the active slot is correct', async () => {
+    const native = host();
+    await launch(native);
+    const beta = deferred<WorkspaceReadyPayload>();
+    native.select.mockImplementationOnce(() => beta.promise);
+    fireEvent.change(instanceSelect(), { target: { value: 'ws_beta' } });
+    act(() => native.emit('request-switch-workspace', { instance_id: 'ws_gamma' }));
+    await screen.findByText('gamma-session');
+    await act(async () => beta.resolve(native.persist('ws_beta')));
+    const list = await native.bridge.listWorkspaces();
+    expect(list.active_instance_id).toBe('ws_gamma');
+    expect(list.recent_workspaces[0]?.instance_id).toBe('ws_gamma');
+    expect(native.streams.size).toBe(1);
+  });
+
+  it('reports a failed native correction without retiring the connected client', async () => {
+    const native = host();
+    await launch(native);
+    const beta = deferred<WorkspaceReadyPayload>();
+    native.select.mockImplementationOnce(() => beta.promise);
+    fireEvent.change(instanceSelect(), { target: { value: 'ws_beta' } });
+    act(() => native.emit('request-switch-workspace', { instance_id: 'ws_gamma' }));
+    await screen.findByText('gamma-session');
+    native.select.mockRejectedValueOnce(new Error('Workspace unavailable'));
+    await act(async () => beta.resolve(native.ready('ws_beta')));
+    expect(screen.queryByRole('alert')).toHaveTextContent('Workspace unavailable');
+    expect(instanceSelect()).toHaveValue('ws_gamma');
+    expect(native.streams.size).toBe(1);
+  });
+
+  it('refreshes recents when removal finishes after switching, without disturbing the new session', async () => {
+    const native = host();
+    await launch(native);
+    const delayed = deferred<void>();
+    const finishRemoval = native.remove.getMockImplementation()!;
+    native.remove.mockImplementationOnce(async (id) => {
+      await delayed.promise;
+      await finishRemoval(id);
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Workspace controls/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Remove beta/ }));
+    act(() => native.emit('request-switch-workspace', { instance_id: 'ws_gamma' }));
+    await screen.findByText('gamma-session');
+    const live = [...native.streams.keys()];
+    await act(async () => delayed.resolve());
+    expect(screen.queryByRole('option', { name: 'beta' })).toBeNull();
+    expect(instanceSelect()).toHaveValue('ws_gamma');
+    expect([...native.streams.keys()]).toEqual(live);
   });
 
   it('offers other recent folders when native startup fails closed', async () => {

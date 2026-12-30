@@ -134,26 +134,53 @@ function createSession(bridge: DesktopHostBridge, publish: (view: View) => void)
     fail(cause, { kind: 'restart', instanceId: workspace.instance_id }, workspace);
   }
 
-  // Concurrent desktop_* commands also change the native active slot and
-  // persisted last folder. Only reselect if the older command actually won
-  // there. A delayed reply alone must not cause another switch or SSE close.
-  async function reconcileLateSelection(lateId: string) {
-    while (workspace && workspace.instance_id !== lateId) {
-      const turn = epoch;
-      const desired = workspace.instance_id;
+  // The native active slot, persisted last folder and IPC reply can each
+  // arrive in a different order. Reconcile only overlapping operations,
+  // once all native mutations have settled and the latest UI is connected.
+  let pending = 0;
+  let syncing = false;
+  let needsSync = false;
+
+  async function mutate<T>(operation: () => Promise<T>): Promise<T> {
+    if (pending || syncing) needsSync = true;
+    pending++;
+    try {
+      return await operation();
+    } finally {
+      pending--;
+      void syncIfNeeded();
+    }
+  }
+
+  async function syncIfNeeded() {
+    if (!needsSync || syncing || pending || view.phase !== 'ready' || !workspace) return;
+    syncing = true;
+    needsSync = false;
+    const turn = epoch;
+    const desired = workspace.instance_id;
+    try {
       const list = await bridge.listWorkspaces();
-      if (turn !== epoch || list.active_instance_id !== lateId) return;
-      const restored = await bridge.switchWorkspace(desired);
-      if (turn === epoch) {
-        if (view.phase === 'ready') updateRecents(restored);
-        return;
+      if (turn !== epoch || needsSync) return;
+      if (list.active_instance_id !== desired || list.recent_workspaces[0]?.instance_id !== desired) {
+        const restored = await bridge.switchWorkspace(desired);
+        if (turn === epoch && !needsSync) updateRecents(restored);
+      } else {
+        updateRecents({ ...workspace, recent_workspaces: list.recent_workspaces, sidecar_summary: list.sidecar_summary });
       }
-      lateId = restored.instance_id;
+    } catch (err) {
+      if (turn === epoch) {
+        useWorkbenchStore.setState({
+          bannerError: 'Could not sync the active workspace. ' + normalizeDesktopError(err).message,
+        });
+      }
+    } finally {
+      syncing = false;
+      if (needsSync) void syncIfNeeded();
     }
   }
 
   async function activatePayload(turn: number, ready: WorkspaceReadyPayload) {
-    if (turn !== epoch) return reconcileLateSelection(ready.instance_id);
+    if (turn !== epoch) return;
     workspace = ready;
     recent = ready.recent_workspaces;
     const id = ready.instance_id;
@@ -190,6 +217,7 @@ function createSession(bridge: DesktopHostBridge, publish: (view: View) => void)
       return;
     }
     show({ phase: 'ready', epoch: turn, workspace, client, mountRegistry });
+    void syncIfNeeded();
   }
 
   async function run(request: Request) {
@@ -206,7 +234,7 @@ function createSession(bridge: DesktopHostBridge, publish: (view: View) => void)
       show({ phase: 'switching', label, path });
     }
     try {
-      const payload = await resolveWorkspace(bridge, request);
+      const payload = await mutate(() => resolveWorkspace(bridge, request));
       await activatePayload(turn, payload);
     } catch (err) {
       if (turn === epoch) fail(err, request, target);
@@ -229,7 +257,7 @@ function createSession(bridge: DesktopHostBridge, publish: (view: View) => void)
 
   async function removeRecent(instanceId: string) {
     const turn = epoch;
-    await bridge.removeRecentWorkspace(instanceId);
+    await mutate(() => bridge.removeRecentWorkspace(instanceId));
     if (turn !== epoch || view.phase !== 'ready') return;
     updateRecents({
       ...view.workspace,
