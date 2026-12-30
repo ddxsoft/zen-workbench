@@ -19,7 +19,7 @@ use std::{
     path::{Path, PathBuf},
     process::Stdio,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Weak,
     },
     time::Duration,
@@ -304,6 +304,7 @@ struct SidecarSlot {
     connection: SlotSnapshot,
     ownership: SidecarOwnership,
     last_used: Instant,
+    first_epoch: u64,
 }
 impl fmt::Debug for SidecarSlot {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -334,6 +335,7 @@ pub struct SidecarPool {
     lifecycle: RwLock<()>,
     eviction: Mutex<()>,
     closed: AtomicBool,
+    next_epoch: AtomicU64,
     events: broadcast::Sender<SidecarStatusEvent>,
 }
 
@@ -360,6 +362,7 @@ impl SidecarPool {
         Ok(Self {
             bin,
             max,
+            next_epoch: AtomicU64::new(0),
             permits: Arc::new(Semaphore::new(max + 2)),
             client,
             sse_registry,
@@ -562,15 +565,48 @@ impl SidecarPool {
         let _guard = self.lock_workspace(&id).await;
         // Never patch an untrusted workspace or reuse a cached connection
         // before checking the current discovery document.
-        discover_if_present(&ws)?;
+        let discovery = discover_if_present(&ws)?;
+        let existing = self.snapshot(&id).await;
+        if restart
+            && existing
+                .as_ref()
+                .is_some_and(|s| s.mode == SidecarMode::AttachedExternal)
+        {
+            // An explicit restart must never convert an external engine to managed.
+            crate::profile::validate_existing_profile(&ws)?;
+            let mut slot = self
+                .external(&ws)
+                .await?
+                .ok_or_else(|| DesktopError::unavailable("External workspace is offline"))?;
+            slot.epoch = self.next_epoch.fetch_add(1, Ordering::Relaxed);
+            self.sse_registry.cancel_for_instance(&id);
+            self.slots.lock().await.insert(
+                id.clone(),
+                SidecarSlot {
+                    first_epoch: slot.epoch,
+                    connection: slot.clone(),
+                    ownership: SidecarOwnership::AttachedExternal,
+                    last_used: Instant::now(),
+                },
+            );
+            *self.active_instance_id.write().await = Some(id);
+            self.notify(&slot, "ready", None).await;
+            return Ok(slot);
+        }
         let path = ws.clone();
         let bin = self.bin.clone();
         let profile =
             tokio::task::spawn_blocking(move || ensure_workspace_profile_ready(&path, &bin))
                 .await
                 .map_err(|_| DesktopError::io("Profile task failed"))??;
-        if let Some(existing) = self.snapshot(&id).await {
+        if let Some(existing) = existing {
             let healthy = !restart
+                && discovery.as_ref().is_some_and(|d| {
+                    d.pid == existing.pid
+                        && d.listen_addr == existing.listen_addr
+                        && d.bootstrap_token == existing.token
+                        && d.allowed_origins == existing.allowed_origins
+                })
                 && is_pid_alive(existing.pid)
                 && timeout(
                     Duration::from_secs(1),
@@ -599,12 +635,14 @@ impl SidecarPool {
             }
             self.remove(&id).await;
         }
-        let (connection, ownership) = self.start(&ws, &profile).await?;
+        let (mut connection, ownership) = self.start(&ws, &profile).await?;
+        connection.epoch = self.next_epoch.fetch_add(1, Ordering::Relaxed);
         {
             let mut slots = self.slots.lock().await;
             slots.insert(
                 id.clone(),
                 SidecarSlot {
+                    first_epoch: connection.epoch,
                     connection: connection.clone(),
                     ownership,
                     last_used: Instant::now(),
@@ -622,16 +660,30 @@ impl SidecarPool {
         seen_epoch: u64,
     ) -> DesktopResult<SlotSnapshot> {
         let _lock = self.lock_workspace(id).await;
-        let current = self.connection(id).await?;
-        if current.mode != SidecarMode::AttachedExternal || current.epoch != seen_epoch {
+        // A different generation can own the same path after an explicit
+        // restart. Never deliver an old write to the replacement process.
+        let current = {
+            let slots = self.slots.lock().await;
+            let slot = slots
+                .get(id)
+                .ok_or_else(|| DesktopError::unavailable("Workspace was closed"))?;
+            if slot.connection.mode != SidecarMode::AttachedExternal
+                || seen_epoch < slot.first_epoch
+                || seen_epoch > slot.connection.epoch
+            {
+                return Err(DesktopError::cancelled("Workspace connection was replaced"));
+            }
+            slot.connection.clone()
+        };
+        crate::profile::validate_existing_profile(&current.workspace_path)?;
+        if current.epoch != seen_epoch {
             return Ok(current);
         }
-        crate::profile::validate_existing_profile(&current.workspace_path)?;
         let mut refreshed = self
             .external(&current.workspace_path)
             .await?
             .ok_or_else(|| DesktopError::unavailable("External engine refresh failed"))?;
-        refreshed.epoch = seen_epoch + 1;
+        refreshed.epoch = self.next_epoch.fetch_add(1, Ordering::Relaxed);
         let mut slots = self.slots.lock().await;
         let slot = slots
             .get_mut(id)
@@ -705,17 +757,20 @@ impl SidecarPool {
         slot.stop().await;
         self.notify(&snapshot, "stopped", None).await;
     }
-    pub async fn remove_inactive(&self, id: &str) {
+    pub async fn remove_inactive(&self, id: &str) -> DesktopResult<()> {
         let _guard = self.lock_workspace(id).await;
         if self.active_instance_id.read().await.as_deref() == Some(id) {
-            return;
+            return Ok(());
         }
         if let Some(slot) = self.snapshot(id).await {
             if slot.mode == SidecarMode::Managed && self.probe_slot_busy(&slot).await {
-                return;
+                return Err(DesktopError::busy(
+                    "Workspace is busy. Retry removal when idle.",
+                ));
             }
             self.remove(id).await;
         }
+        Ok(())
     }
     async fn remove(&self, id: &str) {
         let old = self.slots.lock().await.remove(id);

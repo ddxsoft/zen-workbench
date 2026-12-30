@@ -83,6 +83,10 @@ async fn server(dir: &Path, secret: &str, origin: bool) -> Server {
                     status = "403 Forbidden";
                 } else {
                     match path {
+                        "/ambiguous" => {
+                            status = "401 Unauthorized";
+                            body.clear();
+                        }
                         "/large" => body = "x".repeat(MAX_FETCH_RESPONSE_BYTES + 1),
                         "/slow" => {
                             tokio::time::sleep(Duration::from_secs(10)).await;
@@ -423,5 +427,72 @@ async fn refresh_refuses_a_profile_that_changed_security_policy() {
     assert_eq!(result.status, 401);
     assert!(replacement.requests.try_recv().is_err());
     assert_eq!(std::fs::read_to_string(service).unwrap(), team);
+    rt.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn ambiguous_401_must_not_replay_writes() {
+    let root = tempfile::tempdir().unwrap();
+    let rt = runtime(root.path());
+    let mut backend = server(root.path(), &"a".repeat(64), true).await;
+    let id = open(&rt, root.path()).await;
+    let mut request = fetch(&id, "/ambiguous");
+    request.method = HttpMethod::POST;
+    assert_eq!(
+        execute_workbench_fetch(&rt, request).await.unwrap().status,
+        401
+    );
+    assert!(backend.requests.try_recv().is_ok());
+    assert!(backend.requests.try_recv().is_err(), "duplicate write");
+    rt.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn explicit_external_restart_never_takes_ownership_or_replays_an_old_epoch() {
+    let root = tempfile::tempdir().unwrap();
+    let rt = runtime(root.path());
+    let old = server(root.path(), &"a".repeat(64), true).await;
+    let id = open(&rt, root.path()).await;
+    let epoch = rt.pool.snapshot(&id).await.unwrap().epoch;
+    drop(old);
+    std::fs::remove_file(root.path().join(".zen-agent/runtime/workbench.json")).unwrap();
+    assert!(execute_desktop_restart_workspace(&rt, id.clone())
+        .await
+        .is_err());
+    assert_eq!(rt.pool.summary().await.managed_count, 0);
+    let _new = server(root.path(), &"b".repeat(64), true).await;
+    execute_desktop_restart_workspace(&rt, id.clone())
+        .await
+        .unwrap();
+    assert!(rt.pool.refresh_external_slot(&id, epoch).await.is_err());
+    rt.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn busy_removal_retains_the_record_until_retry() {
+    let root = tempfile::tempdir().unwrap();
+    let rt = runtime(root.path());
+    let a = root.path().join("a");
+    let b = root.path().join("b");
+    std::fs::create_dir(&a).unwrap();
+    std::fs::create_dir(&b).unwrap();
+    let id = open(&rt, &a).await;
+    open(&rt, &b).await;
+    rt.sse_registry.register("busy", &id);
+    let result = execute_desktop_remove_recent_workspace(&rt, id.clone()).await;
+    assert_eq!(result.unwrap_err().code, "desktop.busy");
+    assert_eq!(
+        execute_desktop_list_workspaces(&rt)
+            .await
+            .unwrap()
+            .recent_workspaces
+            .len(),
+        2
+    );
+    rt.sse_registry.cancel("busy");
+    execute_desktop_remove_recent_workspace(&rt, id.clone())
+        .await
+        .unwrap();
+    assert!(rt.pool.snapshot(&id).await.is_none());
     rt.shutdown().await.unwrap();
 }

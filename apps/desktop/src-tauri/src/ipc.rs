@@ -211,11 +211,10 @@ async fn send(
         if attempt == 0
             && slot.mode == SidecarMode::AttachedExternal
             && json.status == 401
-            && json
-                .body
-                .as_ref()
-                .and_then(|b| b["error"].as_str())
-                .is_none_or(|e| e == "workbench.unauthenticated")
+            && json.body.as_ref().is_some_and(|b| {
+                b["schema_version"] == "zen.workbench.error/v1"
+                    && b["error"] == "workbench.unauthenticated"
+            })
         {
             if let Ok(new) = pool.refresh_external_slot(id, slot.epoch).await {
                 slot = new;
@@ -606,9 +605,11 @@ pub async fn execute_desktop_remove_recent_workspace(
 ) -> DesktopResult<()> {
     let mut desktop = rt.desktop.lock().await;
     rt.check_running()?;
-    desktop.remove_recent_workspace(&instance_id);
-    rt.state_store.lock().await.save_atomic(&desktop)?;
-    rt.pool.remove_inactive(&instance_id).await;
+    rt.pool.remove_inactive(&instance_id).await?;
+    let mut updated = desktop.clone();
+    updated.remove_recent_workspace(&instance_id);
+    rt.state_store.lock().await.save_atomic(&updated)?;
+    *desktop = updated;
     rt.changed.send_replace(());
     Ok(())
 }
