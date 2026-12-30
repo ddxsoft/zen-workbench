@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import {
-  chmodSync, closeSync, copyFileSync, createWriteStream, lstatSync, mkdirSync, mkdtempSync,
-  openSync, readFileSync, readSync, renameSync, rmSync, writeFileSync,
+  chmodSync, closeSync, copyFileSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync,
+  openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync,
 } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -140,11 +140,14 @@ export async function stageReleaseSidecar({ repo, version, target, outDir, check
   }
 }
 
-export function verifyStagedSidecar({ outDir, target }) {
+export function verifyStagedSidecar({ outDir, target, version }) {
   const filename = sidecarFilenameForTarget(target);
   const manifest = JSON.parse(readFileSync(join(outDir, manifestName), 'utf8'));
   if (manifest?.schema_version !== schema) throw new Error('Invalid sidecar manifest schema');
   if (manifest.target !== target) throw new Error(`Target mismatch: expected ${target}`);
+  if (version !== undefined && manifest.version !== version) {
+    throw new Error(`Version mismatch: expected ${version}`);
+  }
   if (manifest.binary_filename !== filename) throw new Error('Invalid sidecar filename');
   if (binaryDigest(join(outDir, filename)) !== manifest.binary_sha256) {
     throw new Error(`SHA-256 mismatch for ${filename}`);
@@ -181,7 +184,12 @@ async function main() {
   throw new Error('Specify --source local, --source release, or --verify');
 }
 
-const isMainModule = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+// Older Node 22 releases lack import.meta.main. Resolve junctions and symlinks
+// so a linked checkout cannot silently skip --verify.
+const entry = process.argv[1];
+const isMainModule = import.meta.main ?? (
+  entry && existsSync(entry) && realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url))
+);
 if (isMainModule) {
   try {
     console.log(JSON.stringify(await main(), null, 2));

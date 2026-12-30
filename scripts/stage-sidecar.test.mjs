@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync,
+  symlinkSync, writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -166,8 +169,10 @@ test('CLI resolves local build from zen-agent-dir and rejects altered manifest m
   const run = (...args) => execFileSync(process.execPath, [
     cli, '--target', target, '--out-dir', outDir, ...args,
   ], { stdio: 'pipe' });
-  run('--source', 'local', '--zen-agent-dir', root);
+  run('--source', 'local', '--zen-agent-dir', root, '--version', 'v1');
   run('--verify');
+  run('--verify', '--version', 'v1');
+  assert.throws(() => run('--verify', '--version', 'v2'), /version mismatch/i);
   const manifest = verifyStagedSidecar({ target, outDir });
   assert.equal(manifest.source, 'local');
   assert.equal(manifest.binary_sha256, sha);
@@ -175,4 +180,16 @@ test('CLI resolves local build from zen-agent-dir and rejects altered manifest m
     writeFileSync(join(outDir, '.staged-manifest.json'), JSON.stringify({ ...manifest, ...patch }));
     assert.throws(() => run('--verify'));
   }
+});
+
+test('CLI still performs verification when invoked through a linked directory', (t) => {
+  const root = temporaryDirectory(t);
+  const scripts = join(root, 'scripts');
+  const link = join(root, 'linked');
+  mkdirSync(scripts);
+  copyFileSync(new URL('./stage-sidecar.mjs', import.meta.url), join(scripts, 'stage-sidecar.mjs'));
+  symlinkSync(scripts, link, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.throws(() => execFileSync(process.execPath, [
+    join(link, 'stage-sidecar.mjs'), '--verify', '--out-dir', root, '--target', target,
+  ], { stdio: 'pipe' }), /\.staged-manifest\.json/);
 });
