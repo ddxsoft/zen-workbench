@@ -598,6 +598,22 @@ describe('TauriIpcTransport.openEventStream', () => {
     expect(createChannel).not.toHaveBeenCalled();
   });
 
+  it('routes synchronous channel creation failures through the reconnect error callback', async () => {
+    const { invoke, createChannel } = createStubDeps();
+    createChannel.mockImplementationOnce(() => { throw new Error('channel unavailable'); });
+    const transport = new TauriIpcTransport({ invoke, createChannel });
+    transport.setCredentials({ baseUrl: 'tauri://instance/ws', bearerToken: '' });
+    const onError = vi.fn();
+    await transport.openEventStream('/events', {
+      signal: new AbortController().signal, onEvent: vi.fn(), onError,
+    });
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({
+      status: 503, code: 'workbench.unavailable', retryable: true,
+    }));
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it('reports rejected open once, then ignores late messages and abort', async () => {
     const { invoke, createChannel, channels } = createStubDeps();
     invoke.mockRejectedValueOnce(new Error('offline'));
@@ -622,23 +638,35 @@ describe('TauriIpcTransport.openEventStream', () => {
     expect(invoke.mock.calls[0]?.[1]?.request).toMatchObject({ path: '/sessions/s/events' });
   });
 
-  it('suppresses further IPC and callbacks on a superseded stream', async () => {
+  it('closes only active streams on supersession before UI teardown, then stays silent', async () => {
     const { invoke, createChannel, channels } = createStubDeps();
     invoke.mockResolvedValue(undefined);
-    const transport = new TauriIpcTransport({ invoke, createChannel });
+    let seq = 0;
+    const transport = new TauriIpcTransport({ invoke, createChannel, generateId: () => String(++seq) });
     transport.setCredentials({ baseUrl: 'tauri://instance/ws', bearerToken: '' });
     const controller = new AbortController();
     const options = {
       signal: controller.signal, onOpen: vi.fn(), onEvent: vi.fn(), onError: vi.fn(),
     };
-    const stream = transport.openEventStream('/events', options);
-    transport.markSuperseded();
-    channels[0]?.onmessage?.({ kind: 'open' });
-    await transport.openEventStream('/events', options);
+    const closed = transport.openEventStream('/events', options);
     channels[0]?.onmessage?.({ kind: 'closed' });
-    await stream;
+    await closed;
+    const active = transport.openEventStream('/events', options);
+    invoke.mockReturnValueOnce(new Promise(() => {}));
+    const opening = transport.openEventStream('/events', options);
+    const deliver = channels[1]?.onmessage;
+    transport.markSuperseded();
+    expect(invoke.mock.calls.slice(3)).toEqual([
+      ['workbench_close_sse', { streamId: '2' }],
+      ['workbench_close_sse', { streamId: '3' }],
+    ]);
+
+    transport.markSuperseded();
+    deliver?.({ kind: 'open' });
+    deliver?.({ kind: 'closed' });
     controller.abort();
-    expect(invoke).toHaveBeenCalledTimes(1);
+    await Promise.all([active, opening, transport.openEventStream('/events', options)]);
+    expect(invoke).toHaveBeenCalledTimes(5);
     expect(options.onOpen).not.toHaveBeenCalled();
     expect(options.onError).not.toHaveBeenCalled();
   });

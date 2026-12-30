@@ -143,7 +143,7 @@ export class TauriIpcTransport implements WorkbenchTransport {
   readonly #generateId: () => string;
 
   #activeInstanceId: string | null = null;
-  #superseded = false;
+  readonly #lifetime = new AbortController();
 
   constructor(options: TauriIpcTransportOptions) {
     this.#invoke = options.invoke;
@@ -154,11 +154,12 @@ export class TauriIpcTransport implements WorkbenchTransport {
   }
 
   get isSuperseded(): boolean {
-    return this.#superseded;
+    return this.#lifetime.signal.aborted;
   }
 
   markSuperseded(): void {
-    this.#superseded = true;
+    // UI teardown aborts later. Release native SSE permits during the switch itself.
+    this.#lifetime.abort();
   }
 
   getCredentials(): WorkbenchCredentials | null {
@@ -170,7 +171,7 @@ export class TauriIpcTransport implements WorkbenchTransport {
   }
 
   setCredentials(creds: WorkbenchCredentials | null): void {
-    if (this.#superseded) return;
+    if (this.isSuperseded) return;
     const nextId = creds === null ? null : parseTauriInstanceBaseUrl(creds.baseUrl);
     if (creds !== null && !nextId) {
       throw new WorkbenchApiError(
@@ -188,7 +189,7 @@ export class TauriIpcTransport implements WorkbenchTransport {
   }
 
   #handleUnauthorized(instanceId: string): void {
-    if (this.#superseded) return;
+    if (this.isSuperseded) return;
     if (this.#activeInstanceId === instanceId) {
       this.#activeInstanceId = null;
     }
@@ -196,7 +197,6 @@ export class TauriIpcTransport implements WorkbenchTransport {
   }
 
   async #cancel(command: string, args: Record<string, string>): Promise<void> {
-    if (this.#superseded) return;
     try {
       await this.#invoke(command, args);
     } catch {
@@ -206,7 +206,7 @@ export class TauriIpcTransport implements WorkbenchTransport {
 
   async fetchJson<T>(path: string, init?: WorkbenchRequestInit): Promise<T> {
     // Never let a stale continuation update the replacement workspace.
-    if (this.#superseded) {
+    if (this.isSuperseded) {
       return new Promise<T>(() => {});
     }
     if (init?.signal?.aborted) {
@@ -237,7 +237,7 @@ export class TauriIpcTransport implements WorkbenchTransport {
     const aborted = signal && new Promise<never>((_, reject) => {
       onAbort = () => {
         reject(createAbortError());
-        void this.#cancel('workbench_abort_fetch', { requestId });
+        if (!this.isSuperseded) void this.#cancel('workbench_abort_fetch', { requestId });
       };
       signal.addEventListener('abort', onAbort, { once: true });
     });
@@ -247,7 +247,7 @@ export class TauriIpcTransport implements WorkbenchTransport {
       const pending = this.#invoke<TauriWorkbenchFetchResponse>('workbench_fetch', { request });
       response = await (aborted ? Promise.race([pending, aborted]) : pending);
     } catch (err) {
-      if (this.#superseded) {
+      if (this.isSuperseded) {
         return new Promise<T>(() => {});
       }
       if (signal?.aborted) {
@@ -260,7 +260,7 @@ export class TauriIpcTransport implements WorkbenchTransport {
       }
     }
 
-    if (this.#superseded) {
+    if (this.isSuperseded) {
       return new Promise<T>(() => {});
     }
     if (signal?.aborted) {
@@ -288,7 +288,7 @@ export class TauriIpcTransport implements WorkbenchTransport {
 
   async openEventStream(path: string, options: EventStreamOptions): Promise<void> {
     const { signal } = options;
-    if (this.#superseded || signal.aborted) return;
+    if (this.isSuperseded || signal.aborted) return;
 
     const instanceId = this.#activeInstanceId;
     if (!instanceId) {
@@ -303,9 +303,17 @@ export class TauriIpcTransport implements WorkbenchTransport {
     };
     if (options.lastEventId) request.last_event_id = options.lastEventId;
 
+    let channel: TauriChannelLike<TauriSseChannelMessage>;
+    try {
+      channel = this.#createChannel<TauriSseChannelMessage>();
+    } catch (err) {
+      if (!this.isSuperseded && !signal.aborted) options.onError(ipcError(err));
+      return;
+    }
+    if (this.isSuperseded || signal.aborted) return;
+
     // The open command only acknowledges registration. Channel messages own the lifetime.
     await new Promise<void>((resolve) => {
-      const channel = this.#createChannel<TauriSseChannelMessage>();
       let settled = false;
       const finish = (error?: WorkbenchApiError) => {
         if (settled) return;
@@ -313,26 +321,29 @@ export class TauriIpcTransport implements WorkbenchTransport {
         // A queued native message can still arrive after close.
         channel.onmessage = () => {};
         signal.removeEventListener('abort', onAbort);
+        this.#lifetime.signal.removeEventListener('abort', onAbort);
         resolve();
-        if (!error || this.#superseded || signal.aborted) return;
+        if (!error || this.isSuperseded || signal.aborted) return;
         if (error.status === 401 && error.code === 'workbench.unauthenticated') {
           this.#handleUnauthorized(instanceId);
         }
-        if (!this.#superseded && !signal.aborted) options.onError(error);
+        if (!this.isSuperseded && !signal.aborted) options.onError(error);
       };
       const onAbort = () => {
+        if (settled) return;
         finish();
         void this.#cancel('workbench_close_sse', { streamId });
       };
       signal.addEventListener('abort', onAbort, { once: true });
+      this.#lifetime.signal.addEventListener('abort', onAbort, { once: true });
       channel.onmessage = (msg) => {
         if (settled) return;
         switch (msg.kind) {
           case 'open':
-            if (!this.#superseded) options.onOpen?.();
+            if (!this.isSuperseded) options.onOpen?.();
             break;
           case 'event':
-            if (!this.#superseded) options.onEvent(msg.event);
+            if (!this.isSuperseded) options.onEvent(msg.event);
             break;
           case 'error':
             finish(new WorkbenchApiError(msg.status, msg.code, msg.message, msg.retryable));
