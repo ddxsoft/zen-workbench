@@ -55,7 +55,7 @@ function WorkspaceActions({
   }
 
   return (
-    <div className="flex items-center gap-1 whitespace-nowrap text-[11px]" data-testid="desktop-workspace-actions">
+    <div className="desktop-workspace-actions flex items-center gap-1 whitespace-nowrap text-[11px]" data-testid="desktop-workspace-actions">
       <button
         type="button"
         aria-label="Open Workspace Folder"
