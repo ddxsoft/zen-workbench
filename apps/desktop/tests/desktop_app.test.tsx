@@ -606,6 +606,21 @@ describe('DesktopApp with the shared workbench', () => {
     expect(useWorkbenchStore.getState().client).toBeNull();
   });
 
+  it('detects an engine crash missed before the status listener was restored', async () => {
+    const native = host();
+    native.bridge.onSidecarStatus = vi.fn(native.bridge.onSidecarStatus)
+      .mockRejectedValueOnce(new Error('Status listener unavailable'));
+    await launch(native);
+    act(() => native.status('ws_alpha', 'crashed'));
+    expect(screen.getByText('alpha-session')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry desktop events' }));
+    expect(await screen.findByTestId('desktop-error-view')).toHaveTextContent('desktop.sidecar_exited');
+    expect(native.streams.size).toBe(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Restart Engine' }));
+    await screen.findByText('alpha-session');
+    expect(native.streams.size).toBe(1);
+  });
+
   it('preserves early listener failures and retries only missing subscriptions', async () => {
     const native = host();
     const listen = vi.fn(native.bridge.onSidecarStatus)

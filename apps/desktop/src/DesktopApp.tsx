@@ -280,24 +280,30 @@ function createSession(bridge: DesktopHostBridge, publish: (view: View) => void)
 
   let activeStatusRevision = 0;
 
-  async function onStatus(event: SidecarStatusEvent) {
+  async function checkActiveEngine(exit?: SidecarStatusEvent) {
+    if (!workspace) return;
+    const turn = epoch;
+    const revision = activeStatusRevision;
+    const id = workspace.instance_id;
+    const snapshot = await bridge.listWorkspaces().catch(() => null);
+    if (turn !== epoch || revision !== activeStatusRevision) return;
+    const current = snapshot?.recent_workspaces.find((r) => r.instance_id === id);
+    // A restart reuses its ID, so a healthy snapshot beats a delayed exit.
+    // When recovering a listener, only a confirmed stop warrants disconnect.
+    if (current ? current.mode !== 'stopped' : !exit) return;
+    failConnection({
+      code: 'desktop.sidecar_exited', retryable: true,
+      message: 'The engine is no longer running.',
+      details: exit?.message,
+    });
+  }
+
+  function onStatus(event: SidecarStatusEvent) {
     if (!workspace) return;
     const active = workspace.instance_id === event.instance_id;
     if (active) activeStatusRevision++;
     if (active && (event.status === 'crashed' || event.status === 'stopped')) {
-      // A restart reuses the instance ID. A queued event for the old process
-      // may arrive after the command returned a new, healthy connection.
-      const turn = epoch;
-      const revision = activeStatusRevision;
-      const snapshot = await bridge.listWorkspaces().catch(() => null);
-      if (turn !== epoch || revision !== activeStatusRevision) return;
-      const current = snapshot?.recent_workspaces.find((r) => r.instance_id === event.instance_id);
-      if (current && current.mode !== 'stopped') return;
-      failConnection({
-        code: 'desktop.sidecar_exited', retryable: true,
-        message: 'The engine is no longer running.',
-        details: event.message,
-      });
+      void checkActiveEngine(event);
       return;
     }
     recent = recent.map((r) => r.instance_id === event.instance_id ? { ...r, mode: event.mode } : r);
@@ -342,7 +348,12 @@ function createSession(bridge: DesktopHostBridge, publish: (view: View) => void)
     queueMicrotask(() => {
       if (disposed) return;
       report(null);
-      void subscribe(() => bridge.onSidecarStatus((event) => { if (!disposed) void onStatus(event); }));
+      void subscribe(async () => {
+        const stop = await bridge.onSidecarStatus((event) => { if (!disposed) onStatus(event); });
+        // Native events during a late or retried registration are not replayed.
+        if (!disposed && workspace) void checkActiveEngine();
+        return stop;
+      });
       void subscribe(() => bridge.onRequestOpenFolder(() => { if (!disposed) void openFolder(); }));
       void subscribe(() => bridge.onRequestSwitchWorkspace((id) => { if (!disposed) void select(id); }));
       void run({ kind: 'bootstrap' });
