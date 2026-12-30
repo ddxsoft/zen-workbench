@@ -15,6 +15,7 @@
     "desktop:build:mac": "pnpm --filter @zen-agent/workbench-desktop tauri:build:mac",
     "verify:desktop-bundle": "node scripts/verify-desktop-bundle.mjs",
     "desktop:test:rust": "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --features test-mock-sidecar",
+    "desktop:smoke:real-sidecar": "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --test real_sidecar_smoke -- --nocapture",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "test:scripts": "node --test scripts/*.test.mjs",
