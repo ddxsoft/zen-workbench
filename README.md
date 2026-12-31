@@ -73,6 +73,8 @@ The verifier checks the frontend, bundle tree and nonempty installers. For a pay
 
 **macOS** uses an application bundle and DMG. Use an Apple Silicon host for `aarch64-apple-darwin` or an Intel host for `x86_64-apple-darwin`.
 
+The pinned `zen-agent v0.34.0` source currently fails to build on [Apple Silicon](https://github.com/ddxsoft/zen-workbench/actions/runs/52868566626/job/163706007623) and [Intel](https://github.com/ddxsoft/zen-workbench/actions/runs/52868566626/job/163668269837). Its filesystem broker calls Linux-only APIs. These commands require a compatible, verified native `zen-personal` for the target. CI still tests the desktop shell when the pinned engine fails to compile and withholds the Mac packages.
+
 ```sh
 export ZEN_DESKTOP_TEST_PERSONAL_BIN="$PWD/apps/desktop/src-tauri/binaries/zen-personal-$(rustc -vV | sed -n 's/^host: //p')"
 pnpm desktop:smoke:real-sidecar
@@ -84,7 +86,7 @@ Local outputs and the default `SHA256SUMS.txt` are in `apps/desktop/src-tauri/ta
 
 ### GitHub Actions
 
-[Desktop release](.github/workflows/desktop-release.yml) runs on manual dispatch or a `desktop-v*` tag. It verifies the workspace, runs Rust and live engine tests, packages Windows x64 and both Mac architectures, then uploads installers and checksums per target. The Mac artifact includes a `.app.zip` made by `ditto`.
+[Desktop release](.github/workflows/desktop-release.yml) runs on manual dispatch or a `desktop-v*` tag. It verifies the workspace, then starts native jobs for Windows x64 and both Mac architectures. Each target runs the five live tests only after staging and verifying its native engine. The Windows job extracts both packages, installs the MSI on its disposable runner, compares both installed executables with the extracted files and uninstalls the application. Each successful target uploads its installers and checksums. Mac artifacts include a `.app.zip` made by `ditto`.
 
 The default engine is `ddxsoft/zen-agent` at `v0.34.0`. Only when this official release is absent, CI builds the tag's pinned commit `5379909296a4f7df161d19e712b08bb8b99dc1cf` with its lockfile. Its public dependency `ddxsoft/taiyi-llm` is pinned to `v0.4.6` and requires no repository secret. A published release with missing or invalid checksums fails verification.
 
