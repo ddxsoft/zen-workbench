@@ -7,4 +7,5 @@ export * from './files.js';
 export * from './memories.js';
 export * from './ops.js';
 export * from './providers.js';
+export * from './zenkb.js';
 export * from './events.js';

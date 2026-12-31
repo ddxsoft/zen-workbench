@@ -6,6 +6,7 @@ import type {
   CapabilitiesResponse,
   ConfirmSkillRequest,
   CreateSessionRequest,
+  DeleteProviderProfileResponse,
   FileContentResponse,
   FileListResponse,
   FileSearchResponse,
@@ -26,6 +27,7 @@ import type {
   ProgramRunListResponse,
   ProviderModelsResponse,
   ProviderProfilesResponse,
+  ProviderProfileTestResponse,
   ProviderStatusResponse,
   RecallMemoriesRequest,
   RecallMemoriesResponse,
@@ -47,7 +49,14 @@ import type {
   SwitchModelResponse,
   SwitchProviderProfileRequest,
   SwitchProviderProfileResponse,
+  TestZenKbConfigRequest,
   TranscriptResponse,
+  UpdateZenKbConfigRequest,
+  UpsertProviderProfileRequest,
+  UpsertProviderProfileResponse,
+  ZenKbCollectionsResponse,
+  ZenKbConfigResponse,
+  ZenKbTestResponse,
 } from './types/index.js';
 
 function withQuery(path: string, params: Record<string, string | number | boolean | undefined | null>): string {
@@ -64,7 +73,7 @@ function withQuery(path: string, params: Record<string, string | number | boolea
 const enc = (value: string): string => encodeURIComponent(value);
 
 /**
- * Typed client covering all 45 distinct paths / 47 operations of `zen.workbench/v1`.
+ * Typed client covering all 50 distinct paths / 54 operations of `zen.workbench/v1`.
  */
 export class WorkbenchClient {
   readonly transport: WorkbenchTransport;
@@ -318,7 +327,7 @@ export class WorkbenchClient {
     return this.transport.fetchJson('/ops/execpolicy');
   }
 
-  // --- Provider / Model / Profile Control (5 ops) ---
+  // --- Provider / Model / Profile Control (8 ops) ---
 
   getProviderStatus(): Promise<ProviderStatusResponse> {
     return this.transport.fetchJson('/provider/status');
@@ -340,6 +349,56 @@ export class WorkbenchClient {
     body: SwitchProviderProfileRequest
   ): Promise<SwitchProviderProfileResponse> {
     return this.transport.fetchJson('/provider/profile', { method: 'PUT', body });
+  }
+
+  upsertProviderProfile(
+    profileName: string,
+    body: UpsertProviderProfileRequest
+  ): Promise<UpsertProviderProfileResponse> {
+    return this.transport.fetchJson(`/provider/profiles/${enc(profileName)}`, {
+      method: 'PUT',
+      body,
+    });
+  }
+
+  deleteProviderProfile(
+    profileName: string,
+    expectedRevision: number
+  ): Promise<DeleteProviderProfileResponse> {
+    return this.transport.fetchJson(
+      withQuery(`/provider/profiles/${enc(profileName)}`, {
+        expected_revision: expectedRevision,
+      }),
+      { method: 'DELETE' }
+    );
+  }
+
+  testProviderProfile(profileName: string): Promise<ProviderProfileTestResponse> {
+    return this.transport.fetchJson(`/provider/profiles/${enc(profileName)}/test`, {
+      method: 'POST',
+      body: {},
+    });
+  }
+
+  // --- ZenKB Config (4 ops) ---
+
+  getZenKbConfig(): Promise<ZenKbConfigResponse> {
+    return this.transport.fetchJson('/config/zenkb');
+  }
+
+  updateZenKbConfig(body: UpdateZenKbConfigRequest): Promise<ZenKbConfigResponse> {
+    return this.transport.fetchJson('/config/zenkb', { method: 'PUT', body });
+  }
+
+  testZenKbConfig(body?: TestZenKbConfigRequest): Promise<ZenKbTestResponse> {
+    return this.transport.fetchJson('/config/zenkb/test', {
+      method: 'POST',
+      body: body ?? {},
+    });
+  }
+
+  listZenKbCollections(): Promise<ZenKbCollectionsResponse> {
+    return this.transport.fetchJson('/config/zenkb/collections');
   }
 
   // --- Readonly Workspace Files (3 ops) ---

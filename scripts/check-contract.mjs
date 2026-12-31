@@ -33,8 +33,8 @@ for (const [, item] of paths) {
   }
 }
 
-if (paths.length !== 45 || opCount !== 47) {
-  console.error(`Expected 45 paths / 47 operations, got ${paths.length} paths / ${opCount} operations`);
+if (paths.length !== 50 || opCount !== 54) {
+  console.error(`Expected 50 paths / 54 operations, got ${paths.length} paths / ${opCount} operations`);
   process.exit(1);
 }
 
@@ -72,7 +72,7 @@ if (siblingPath) {
     );
     process.exit(1);
   }
-  console.log(`Contract OK: 45 paths / 47 operations, SHA-256 ${localHash.slice(0, 12)} matches ${siblingPath}`);
+  console.log(`Contract OK: 50 paths / 54 operations, SHA-256 ${localHash.slice(0, 12)} matches ${siblingPath}`);
 } else {
-  console.log(`Contract OK: 45 paths / 47 operations, SHA-256 ${localHash.slice(0, 12)} (no sibling zen-agent contract found)`);
+  console.log(`Contract OK: 50 paths / 54 operations, SHA-256 ${localHash.slice(0, 12)} (no sibling zen-agent contract found)`);
 }

@@ -157,4 +157,107 @@ describe('WorkbenchClient', () => {
       });
     }
   });
+
+  it('serializes batch 1 provider profile CRUD/test and ZenKB config operations and propagates 409/400 errors', async () => {
+    const { calls, transport } = createMockTransport();
+    const client = new WorkbenchClient(transport);
+
+    const profileBody = {
+      expected_revision: 2,
+      provider: 'openai_compatible',
+      api_format: 'openai_chat',
+      base_url: 'https://api.example.com/v1',
+      api_key_env: 'EXAMPLE_API_KEY',
+      default_model: 'gpt-4.1',
+      models: [
+        {
+          model: 'gpt-4.1',
+          display_name: 'GPT-4.1',
+          max_context_units: 128000,
+          supports_tools: true,
+          supports_streaming: true,
+        },
+      ],
+    };
+
+    await client.upsertProviderProfile('team/primary', profileBody);
+    await client.testProviderProfile('team/primary');
+    await client.deleteProviderProfile('team/primary', 3);
+
+    const zenkbBody = {
+      expected_revision: 1,
+      enabled: true,
+      base_url: 'http://127.0.0.1:8080',
+      auth_mode: 'bearer_env' as const,
+      api_key_env: 'ZENKB_API_KEY',
+      default_kb_ids: ['11111111-1111-4111-8111-111111111111'],
+      retrieval: {
+        mode: 'hybrid' as const,
+        top_k: 8,
+        score_threshold: 0.35,
+        timeout_ms: 10000,
+        include_citations: true,
+      },
+      expected_instance_id: '22222222-2222-4222-8222-222222222222',
+    };
+    const testZenKbBody = {
+      base_url: 'http://127.0.0.1:8080',
+      auth_mode: 'bearer_env' as const,
+      api_key_env: 'ZENKB_API_KEY',
+      timeout_ms: 5000,
+    };
+
+    await client.getZenKbConfig();
+    await client.updateZenKbConfig(zenkbBody);
+    await client.testZenKbConfig(testZenKbBody);
+    await client.testZenKbConfig();
+    await client.listZenKbCollections();
+
+    expect(calls[0]).toEqual({
+      path: '/provider/profiles/team%2Fprimary',
+      init: { method: 'PUT', body: profileBody },
+    });
+    expect(calls[1]).toEqual({
+      path: '/provider/profiles/team%2Fprimary/test',
+      init: { method: 'POST', body: {} },
+    });
+    expect(calls[2]).toEqual({
+      path: '/provider/profiles/team%2Fprimary?expected_revision=3',
+      init: { method: 'DELETE' },
+    });
+    expect(calls[3]).toEqual({ path: '/config/zenkb', init: undefined });
+    expect(calls[4]).toEqual({
+      path: '/config/zenkb',
+      init: { method: 'PUT', body: zenkbBody },
+    });
+    expect(calls[5]).toEqual({
+      path: '/config/zenkb/test',
+      init: { method: 'POST', body: testZenKbBody },
+    });
+    expect(calls[6]).toEqual({
+      path: '/config/zenkb/test',
+      init: { method: 'POST', body: {} },
+    });
+    expect(calls[7]).toEqual({ path: '/config/zenkb/collections', init: undefined });
+
+    for (const [status, code] of [
+      [409, 'workbench.conflict'],
+      [400, 'workbench.invalid_input'],
+    ] as const) {
+      const failingClient = new WorkbenchClient({
+        ...transport,
+        async fetchJson() {
+          throw new WorkbenchApiError(status, code, `failed with ${status}`, false);
+        },
+      });
+      await expect(failingClient.upsertProviderProfile('p1', profileBody)).rejects.toMatchObject({
+        status,
+        code,
+      });
+      await expect(failingClient.updateZenKbConfig(zenkbBody)).rejects.toMatchObject({
+        status,
+        code,
+      });
+    }
+  });
 });

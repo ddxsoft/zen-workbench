@@ -95,7 +95,7 @@ export function formatWebSearchSnippet(
 export interface ZenKbConfigDraft {
   enabled: boolean;
   baseUrl: string;
-  authMode: 'bearer_env' | 'api_key_header_env' | 'none';
+  authMode: 'bearer_env' | 'bearer_secret' | 'none';
   apiKeyEnv: string;
   defaultKbIds: string;
   mode: 'hybrid' | 'vector' | 'keyword';
@@ -107,14 +107,15 @@ export interface ZenKbConfigDraft {
 
 export function formatZenKbSnippet(draft: ZenKbConfigDraft, format: SnippetFormat): string {
   const kbIds = splitListInput(draft.defaultKbIds);
-  const topK = Math.max(1, Math.min(50, Math.round(draft.topK) || 8));
+  const topK = Math.max(1, Math.min(20, Math.round(draft.topK) || 8));
   const scoreThreshold = Math.max(0, Math.min(1, Number(draft.scoreThreshold) || 0));
-  const timeoutMs = Math.max(1000, Math.min(120000, Math.round(draft.timeoutMs) || 10000));
+  const timeoutMs = Math.max(100, Math.min(60000, Math.round(draft.timeoutMs) || 10000));
   const payload = {
     enabled: draft.enabled,
     base_url: draft.baseUrl.trim(),
     auth_mode: draft.authMode,
-    api_key_env: draft.authMode === 'none' ? '' : draft.apiKeyEnv.trim() || 'ZENKB_API_KEY',
+    api_key_env:
+      draft.authMode === 'bearer_env' ? draft.apiKeyEnv.trim() || 'ZENKB_API_KEY' : '',
     default_kb_ids: kbIds,
     retrieval: {
       mode: draft.mode,

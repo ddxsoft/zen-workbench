@@ -913,6 +913,174 @@
         }
       }
     },
+    "/api/workbench/v1/provider/profiles/{profile_name}": {
+      "put": {
+        "operationId": "upsertProviderProfile",
+        "tags": ["provider"],
+        "summary": "Create or update a provider profile with optimistic concurrency and redacted secret handling",
+        "parameters": [
+          {
+            "name": "profile_name",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ProviderProfileUpsertRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved provider profile outcome",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ProviderProfileUpsertResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      },
+      "delete": {
+        "operationId": "deleteProviderProfile",
+        "tags": ["provider"],
+        "summary": "Delete a non-active provider profile",
+        "parameters": [
+          {
+            "name": "profile_name",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          {
+            "name": "expected_revision",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "integer", "minimum": 1 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted provider profile outcome",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ProviderProfileDeleteResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/provider/profiles/{profile_name}/test": {
+      "post": {
+        "operationId": "testProviderProfile",
+        "tags": ["provider"],
+        "summary": "Run a connectivity and auth check for a provider profile",
+        "parameters": [
+          {
+            "name": "profile_name",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Provider profile check result",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ProviderProfileTestResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/config/zenkb": {
+      "get": {
+        "operationId": "getZenKbConfig",
+        "tags": ["config"],
+        "summary": "Read the redacted workbench ZenKB configuration",
+        "responses": {
+          "200": {
+            "description": "Current ZenKB configuration",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ZenKbConfigResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      },
+      "put": {
+        "operationId": "updateZenKbConfig",
+        "tags": ["config"],
+        "summary": "Validate, persist, and hot-reload the workbench ZenKB configuration",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ZenKbConfigUpdateRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated ZenKB configuration",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ZenKbConfigResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/config/zenkb/test": {
+      "post": {
+        "operationId": "testZenKbConfig",
+        "tags": ["config"],
+        "summary": "Probe ZenKB reachability, auth, and readiness",
+        "responses": {
+          "200": {
+            "description": "ZenKB connectivity probe result",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ZenKbTestResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/config/zenkb/collections": {
+      "get": {
+        "operationId": "listZenKbCollections",
+        "tags": ["config"],
+        "summary": "List available ZenKB collections from the configured service",
+        "responses": {
+          "200": {
+            "description": "Available ZenKB collections",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ZenKbCollectionsResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
     "/api/workbench/v1/sessions/{id}/files": {
       "get": {
         "operationId": "listSessionFiles",
@@ -1174,6 +1342,11 @@
               "mcp_remote_write",
               "mcp_controls",
               "provider_control",
+              "provider_config_write",
+              "web_search_config",
+              "zenkb_config",
+              "skills_config_write",
+              "mcp_config_write",
               "workspace_files",
               "memories"
             ],
@@ -1189,6 +1362,11 @@
               "mcp_remote_write": { "type": "boolean" },
               "mcp_controls": { "type": "boolean" },
               "provider_control": { "type": "boolean" },
+              "provider_config_write": { "type": "boolean" },
+              "web_search_config": { "type": "boolean" },
+              "zenkb_config": { "type": "boolean" },
+              "skills_config_write": { "type": "boolean" },
+              "mcp_config_write": { "type": "boolean" },
               "workspace_files": { "type": "boolean" },
               "memories": { "type": "boolean" }
             }
@@ -1606,6 +1784,95 @@
         "properties": {
           "schema_version": { "type": "string", "const": "zen.workbench/v1" },
           "status": { "type": "object" }
+        }
+      },
+      "ProviderProfileUpsertRequest": {
+        "type": "object",
+        "required": ["provider", "default_model", "models"],
+        "additionalProperties": false,
+        "properties": {
+          "expected_revision": { "type": ["integer", "null"], "minimum": 0 },
+          "provider": { "type": "string" },
+          "api_format": { "type": ["string", "null"] },
+          "base_url": { "type": ["string", "null"] },
+          "api_version": { "type": ["string", "null"] },
+          "api_key_env": { "type": ["string", "null"] },
+          "api_key": { "type": ["string", "null"] },
+          "clear_secret": { "type": "boolean" },
+          "default_model": { "type": "string" },
+          "active_model": { "type": ["string", "null"] },
+          "models": { "type": "array", "items": { "type": "object" } }
+        }
+      },
+      "ProviderProfileUpsertResponse": {
+        "type": "object",
+        "required": ["schema_version", "profile", "status", "hot_reloaded"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "profile": { "type": "object" },
+          "status": { "type": "object" },
+          "hot_reloaded": { "type": "boolean" }
+        }
+      },
+      "ProviderProfileDeleteResponse": {
+        "type": "object",
+        "required": ["schema_version", "deleted_profile_name", "active_profile_name"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "deleted_profile_name": { "type": "string" },
+          "active_profile_name": { "type": ["string", "null"] }
+        }
+      },
+      "ProviderProfileTestResponse": {
+        "type": "object",
+        "required": ["schema_version", "result"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "result": { "type": "object" }
+        }
+      },
+      "ZenKbConfigUpdateRequest": {
+        "type": "object",
+        "required": ["expected_revision", "enabled", "base_url", "auth_mode", "retrieval"],
+        "additionalProperties": false,
+        "properties": {
+          "expected_revision": { "type": "integer", "minimum": 0 },
+          "enabled": { "type": "boolean" },
+          "base_url": { "type": "string" },
+          "auth_mode": { "type": "string", "enum": ["bearer_env", "bearer_secret", "none"] },
+          "api_key_env": { "type": ["string", "null"] },
+          "api_key": { "type": ["string", "null"] },
+          "clear_secret": { "type": "boolean" },
+          "default_kb_ids": { "type": "array", "items": { "type": "string" } },
+          "retrieval": { "type": "object" },
+          "expected_instance_id": { "type": ["string", "null"] }
+        }
+      },
+      "ZenKbConfigResponse": {
+        "type": "object",
+        "required": ["schema_version", "revision", "config"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "revision": { "type": "integer", "minimum": 0 },
+          "config": { "type": "object" },
+          "hot_reloaded": { "type": "boolean" }
+        }
+      },
+      "ZenKbTestResponse": {
+        "type": "object",
+        "required": ["schema_version", "result"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "result": { "type": "object" }
+        }
+      },
+      "ZenKbCollectionsResponse": {
+        "type": "object",
+        "required": ["schema_version", "instance_id", "collections"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "instance_id": { "type": ["string", "null"] },
+          "collections": { "type": "array", "items": { "type": "object" } }
         }
       },
       "FileListResponse": {

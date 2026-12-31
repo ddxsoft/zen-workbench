@@ -326,6 +326,21 @@ describe('TauriIpcTransport.fetchJson', () => {
       c.readOutputArtifact(id, id), c.getOpsMetrics(), c.getOpsExecpolicy(),
       c.getProviderStatus(), c.listProviderModels(), c.switchProviderModel({ model: id }),
       c.listProviderProfiles(), c.switchProviderProfile({ profile_name: id }),
+      c.upsertProviderProfile(id, {
+        provider: id,
+        default_model: id,
+        models: [{ model: id, display_name: id, supports_tools: true, supports_streaming: true }],
+      }),
+      c.deleteProviderProfile(id, 1), c.testProviderProfile(id),
+      c.getZenKbConfig(),
+      c.updateZenKbConfig({
+        expected_revision: 0,
+        enabled: false,
+        base_url: '',
+        auth_mode: 'bearer_env',
+        retrieval: { mode: 'hybrid', top_k: 8, score_threshold: 0.35, timeout_ms: 10000, include_citations: true },
+      }),
+      c.testZenKbConfig(), c.listZenKbCollections(),
       c.listSessionFiles(id), c.readSessionFileContent(id, { path: id }),
       c.searchSessionFiles(id, { q: id }), c.listMemories(),
       c.rememberMemory({ scope: id, title: id, content: id }),
@@ -343,7 +358,7 @@ describe('TauriIpcTransport.fetchJson', () => {
       expect(request.instance_id).toBe('ws');
       return request.method + ' /api/workbench/v1' + request.path.split('?')[0];
     });
-    expect(actual).toHaveLength(46);
+    expect(actual).toHaveLength(53);
     expect(actual.sort()).toEqual(expected.sort());
   });
 

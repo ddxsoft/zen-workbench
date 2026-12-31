@@ -2,8 +2,11 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  WorkbenchApiError,
   WorkbenchClient,
+  type ProviderProfileSummary,
   type WorkbenchRequestInit,
+  type ZenKbConfigView,
 } from '@zen-agent/workbench-sdk';
 import { ZenCopilotPanel } from '../src/shell/ZenCopilotPanel.js';
 import { ZenWorkbenchApp } from '../src/shell/ZenWorkbenchApp.js';
@@ -322,5 +325,334 @@ describe('SettingsDialog & Theme System', () => {
     const panel = await screen.findByTestId('zen-copilot-panel');
     expect(panel).toHaveAttribute('data-zen-theme', 'dark');
     expect(document.documentElement.dataset.zenTheme).toBeUndefined();
+  });
+
+  it('lights up live LLM profile CRUD/test and ZenKB config/test/collections when flags are enabled', async () => {
+    const calls: Array<{ method: string; path: string; body?: unknown }> = [];
+    let upsertConflictOnce = true;
+    let zenkbUpdateConflictOnce = true;
+    let zenkbRevision = 1;
+    let profiles: ProviderProfileSummary[] = [
+      {
+        profile_name: 'primary',
+        provider: 'openai_compatible',
+        active_model: 'gpt-4.1',
+        default_model: 'gpt-4.1',
+        api_format: 'openai_chat',
+        base_url_redacted: 'https://api.openai.com/v1',
+        api_key_env: 'OPENAI_API_KEY',
+        has_secret: false,
+        model_count: 1,
+        revision: 2,
+        latest_check_status: 'ok',
+        models: [
+          {
+            model: 'gpt-4.1',
+            display_name: 'GPT-4.1',
+            max_context_units: 128000,
+            supports_tools: true,
+            supports_streaming: true,
+          },
+        ],
+      },
+      {
+        profile_name: 'backup',
+        provider: 'anthropic',
+        active_model: 'claude-3-7',
+        default_model: 'claude-3-7',
+        base_url_redacted: 'https://api.anthropic.com',
+        has_secret: true,
+        secret_hint: 'sk-...99',
+        model_count: 1,
+        revision: 4,
+        models: [
+          {
+            model: 'claude-3-7',
+            display_name: 'Claude 3.7',
+            supports_tools: true,
+            supports_streaming: true,
+          },
+        ],
+      },
+    ];
+    let zenkbConfig: ZenKbConfigView = {
+      enabled: false,
+      base_url: 'http://127.0.0.1:8080',
+      auth_mode: 'bearer_env' as const,
+      api_key_env: 'ZENKB_API_KEY',
+      has_secret: false,
+      secret_hint: null as string | null,
+      default_kb_ids: [] as string[],
+      retrieval: {
+        mode: 'hybrid' as const,
+        top_k: 8,
+        score_threshold: 0.35,
+        timeout_ms: 10000,
+        include_citations: true,
+      },
+      expected_instance_id: null as string | null,
+    };
+
+    const colId = '11111111-1111-4111-8111-111111111111';
+    const instId = '22222222-2222-4222-8222-222222222222';
+
+    const client = new WorkbenchClient({
+      kind: 'browser-same-origin',
+      supportsCrossPortInstances: false,
+      getCredentials: () => CREDS,
+      setCredentials: () => {},
+      async fetchJson<T>(path: string, init?: WorkbenchRequestInit): Promise<T> {
+        const method = init?.method ?? 'GET';
+        const route = path.split('?')[0]!;
+        calls.push({ method, path, body: init?.body });
+
+        if (route === '/capabilities') {
+          return {
+            schema_version: 'zen.workbench/v1',
+            edition: 'personal',
+            workspace_id: 'ws-live',
+            listen_address: '127.0.0.1:0',
+            max_sse_connections: 4,
+            features: {
+              fixed_program: true,
+              execpolicy: true,
+              output_artifacts: true,
+              skill_stages: true,
+              plan_mode: true,
+              sse_events: true,
+              shell_async: true,
+              mcp_write: false,
+              mcp_remote_write: false,
+              mcp_controls: false,
+              provider_control: true,
+              provider_config_write: true,
+              web_search_config: false,
+              zenkb_config: true,
+              skills_config_write: false,
+              mcp_config_write: false,
+              workspace_files: true,
+              memories: true,
+            },
+          } as T;
+        }
+        if (route === '/provider/status') {
+          return {
+            schema_version: 'zen.workbench/v1',
+            status: {
+              provider: 'openai_compatible',
+              active_model: 'gpt-4.1',
+              active_profile_name: 'primary',
+              runtime_implementation: 'openai',
+              configured_model_count: 1,
+              latest_check_status: 'ok',
+            },
+          } as T;
+        }
+        if (route === '/provider/models') {
+          return { schema_version: 'zen.workbench/v1', active_model: 'gpt-4.1', models: profiles[0]!.models } as T;
+        }
+        if (route === '/provider/profiles' && method === 'GET') {
+          return { schema_version: 'zen.workbench/v1', active_profile_name: 'primary', profiles } as T;
+        }
+        if (route === '/provider/profiles/backup' && method === 'PUT') {
+          if (upsertConflictOnce) {
+            upsertConflictOnce = false;
+            throw new WorkbenchApiError(409, 'workbench.conflict', 'stale revision', false);
+          }
+          const body = init?.body as Record<string, unknown>;
+          const updated = {
+            ...profiles[1]!,
+            revision: 5,
+            default_model: body.default_model as string,
+            models: body.models as typeof profiles[1]['models'],
+            has_secret: true,
+            secret_hint: 'sk-...new',
+          };
+          profiles = [profiles[0]!, updated];
+          return {
+            schema_version: 'zen.workbench/v1',
+            profile: updated,
+            status: {
+              provider: 'openai_compatible',
+              active_model: 'gpt-4.1',
+              active_profile_name: 'primary',
+              runtime_implementation: 'openai',
+              configured_model_count: 1,
+            },
+            hot_reloaded: true,
+          } as T;
+        }
+        if (route === '/provider/profiles/backup/test' && method === 'POST') {
+          return {
+            schema_version: 'zen.workbench/v1',
+            result: {
+              ok: true,
+              status: 'ready',
+              reason_code: 'ok',
+              message: 'Provider reachable',
+              checked_at: '2026-12-31T00:00:00Z',
+              latency_ms: 42,
+              latest_check_status: 'ok',
+            },
+          } as T;
+        }
+        if (route === '/provider/profiles/backup' && method === 'DELETE') {
+          profiles = profiles.filter((p) => p.profile_name !== 'backup');
+          return {
+            schema_version: 'zen.workbench/v1',
+            deleted_profile_name: 'backup',
+            active_profile_name: 'primary',
+          } as T;
+        }
+        if (route === '/config/zenkb' && method === 'GET') {
+          return { schema_version: 'zen.workbench/v1', revision: zenkbRevision, config: zenkbConfig } as T;
+        }
+        if (route === '/config/zenkb' && method === 'PUT') {
+          if (zenkbUpdateConflictOnce) {
+            zenkbUpdateConflictOnce = false;
+            zenkbRevision = 2;
+            throw new WorkbenchApiError(409, 'workbench.conflict', 'stale zenkb revision', false);
+          }
+          const body = init?.body as Record<string, unknown>;
+          zenkbRevision = 3;
+          zenkbConfig = {
+            enabled: body.enabled as boolean,
+            base_url: body.base_url as string,
+            auth_mode: body.auth_mode as 'bearer_env',
+            api_key_env: (body.api_key_env as string | null) ?? null,
+            has_secret: false,
+            secret_hint: null,
+            default_kb_ids: (body.default_kb_ids as string[]) ?? [],
+            retrieval: body.retrieval as typeof zenkbConfig.retrieval,
+            expected_instance_id: (body.expected_instance_id as string | null) ?? null,
+          };
+          return {
+            schema_version: 'zen.workbench/v1',
+            revision: zenkbRevision,
+            config: zenkbConfig,
+            hot_reloaded: true,
+          } as T;
+        }
+        if (route === '/config/zenkb/test' && method === 'POST') {
+          return {
+            schema_version: 'zen.workbench/v1',
+            result: {
+              ok: true,
+              status: 'ready',
+              reason_code: 'ok',
+              message: 'ZenKB reachable',
+              service_version: '1.2.0',
+              contract_version: 'v1',
+              instance_id: instId,
+              retrieval_ready: true,
+              collection_count: 1,
+              latency_ms: 18,
+            },
+          } as T;
+        }
+        if (route === '/config/zenkb/collections' && method === 'GET') {
+          return {
+            schema_version: 'zen.workbench/v1',
+            instance_id: instId,
+            collections: [{ id: colId, title: 'Engineering Docs', state: 'ready', updated_at: '2026-12-31T00:00:00Z' }],
+          } as T;
+        }
+        if (route === '/sessions') return { items: [] } as T;
+        if (route === '/skills/catalog') return { items: [] } as T;
+        if (route === '/memories') return { items: [] } as T;
+        if (route === '/programs/runs') return { items: [] } as T;
+        throw new Error(`Unhandled mock request: ${method} ${path}`);
+      },
+      async openEventStream(_path, options) {
+        options.onOpen?.();
+        await new Promise<void>((resolve) => {
+          options.signal.addEventListener('abort', () => resolve(), { once: true });
+        });
+      },
+    });
+
+    render(<ZenWorkbenchApp client={client} initialCredentials={CREDS} />);
+    fireEvent.click(await screen.findByTestId('open-settings-button'));
+
+    // --- LLM live ---
+    fireEvent.click(await screen.findByTestId('settings-nav-llm'));
+    const saveProfileBtn = await screen.findByRole('button', { name: 'Save Profile' });
+    expect(saveProfileBtn).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Delete profile primary' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit profile backup' }));
+    const secretInput = screen.getByLabelText('Provider API Key') as HTMLInputElement;
+    fireEvent.change(secretInput, { target: { value: 'sk-super-secret' } });
+    // Secret must never appear in the generated snippet
+    expect(screen.getByTestId('settings-section-llm')).not.toHaveTextContent('sk-super-secret');
+
+    // First save hits 409 conflict
+    fireEvent.click(saveProfileBtn);
+    expect(await screen.findByRole('status')).toHaveTextContent('409');
+
+    // Second save succeeds and clears write-only apiKey input
+    fireEvent.click(saveProfileBtn);
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent('Saved profile "backup" (hot-reloaded)')
+    );
+    expect(secretInput.value).toBe('');
+
+    const putCall = calls.filter((c) => c.method === 'PUT' && c.path === '/provider/profiles/backup').at(-1);
+    expect(putCall?.body).toMatchObject({
+      expected_revision: 4,
+      api_key: 'sk-super-secret',
+      models: [{ model: 'claude-3-7', display_name: 'Claude 3.7', supports_tools: true, supports_streaming: true }],
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Test profile backup' }));
+    expect(await screen.findByTestId('provider-test-result')).toHaveTextContent('Provider reachable');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete profile backup' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'DELETE' && c.path === '/provider/profiles/backup?expected_revision=5')).toBe(true)
+    );
+
+    // --- ZenKB live ---
+    fireEvent.click(screen.getByTestId('settings-nav-zenkb'));
+    await waitFor(() => expect(calls.some((c) => c.method === 'GET' && c.path === '/config/zenkb')).toBe(true));
+    expect(screen.getByRole('button', { name: 'Save ZenKB Config' })).toBeEnabled();
+
+    fireEvent.change(screen.getByLabelText('ZenKB Base URL'), { target: { value: 'http://127.0.0.1:9090' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Test Connection' }));
+    expect(await screen.findByTestId('zenkb-test-result')).toHaveTextContent('ZenKB reachable');
+    fireEvent.click(screen.getByRole('button', { name: 'Pin Instance ID' }));
+    expect((screen.getByLabelText('ZenKB Expected Instance ID') as HTMLInputElement).value).toBe(instId);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load Collections' }));
+    const colList = await screen.findByTestId('zenkb-collections-list');
+    expect(colList).toHaveTextContent('Engineering Docs');
+    fireEvent.click(screen.getByRole('checkbox', { name: /Engineering Docs/ }));
+    expect((screen.getByLabelText('ZenKB Collection IDs') as HTMLInputElement).value).toBe(colId);
+
+    fireEvent.click(screen.getByLabelText('Enable ZenKB Integration'));
+    // First save hits 409 and reloads rev 2
+    fireEvent.click(screen.getByRole('button', { name: 'Save ZenKB Config' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('409');
+    await waitFor(() =>
+      expect(screen.getByTestId('settings-section-zenkb')).toHaveTextContent('rev 2')
+    );
+
+    // Re-apply desired state and save on rev 2
+    fireEvent.click(screen.getByLabelText('Enable ZenKB Integration'));
+    fireEvent.change(screen.getByLabelText('ZenKB Base URL'), { target: { value: 'http://127.0.0.1:9090' } });
+    fireEvent.change(screen.getByLabelText('ZenKB Collection IDs'), { target: { value: colId } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save ZenKB Config' }));
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent('Saved ZenKB config (rev 3) · hot-reloaded')
+    );
+    const zenkbPut = calls.filter((c) => c.method === 'PUT' && c.path === '/config/zenkb').at(-1);
+    expect(zenkbPut?.body).toMatchObject({
+      expected_revision: 2,
+      enabled: true,
+      base_url: 'http://127.0.0.1:9090',
+      auth_mode: 'bearer_env',
+      default_kb_ids: [colId],
+    });
   });
 });

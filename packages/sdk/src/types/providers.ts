@@ -36,6 +36,14 @@ export interface ProviderProfileSummary {
   base_url_redacted?: string | null;
   model_count: number;
   latest_check_status?: string | null;
+  revision?: number;
+  api_format?: string;
+  default_model?: string;
+  api_key_env?: string | null;
+  has_secret?: boolean;
+  secret_hint?: string | null;
+  api_version?: string | null;
+  models?: ProviderModelEntry[];
 }
 
 export interface ProviderProfilesResponse {
@@ -62,4 +70,46 @@ export interface SwitchProviderProfileResponse {
   schema_version: typeof WORKBENCH_SCHEMA_VERSION;
   previous_profile_name?: string | null;
   status: ProviderStatus;
+}
+
+export interface UpsertProviderProfileRequest {
+  expected_revision?: number | null;
+  provider: string;
+  api_format?: string | null;
+  base_url?: string | null;
+  api_version?: string | null;
+  api_key_env?: string | null;
+  api_key?: string | null;
+  clear_secret?: boolean;
+  default_model: string;
+  active_model?: string | null;
+  models: ProviderModelEntry[];
+}
+
+export interface UpsertProviderProfileResponse {
+  schema_version: typeof WORKBENCH_SCHEMA_VERSION;
+  profile: ProviderProfileSummary;
+  status: ProviderStatus;
+  hot_reloaded: boolean;
+}
+
+export interface DeleteProviderProfileResponse {
+  schema_version: typeof WORKBENCH_SCHEMA_VERSION;
+  deleted_profile_name: string;
+  active_profile_name?: string | null;
+}
+
+export interface ProviderProfileTestResult {
+  ok: boolean;
+  status: string;
+  reason_code: string;
+  message: string;
+  checked_at: string;
+  latency_ms: number;
+  latest_check_status: string;
+}
+
+export interface ProviderProfileTestResponse {
+  schema_version: typeof WORKBENCH_SCHEMA_VERSION;
+  result: ProviderProfileTestResult;
 }
