@@ -39,15 +39,18 @@ pnpm build
 pnpm desktop:tauri info
 ```
 
-Stage the native `zen-personal` for the build host. With a checkout of the `v0.34.0` tag next to this repository, run the following commands. Building the pinned engine requires read access to all repositories in its Cargo lockfile.
+Stage the native `zen-personal` for the build host. [The engine pin](apps/desktop/zen-agent.rev) identifies the exact `ddxsoft/zen-agent` commit. It locks the five public Taiyi crates to [v0.4.8](https://github.com/ddxsoft/taiyi-llm/tree/e2dc2fe9a1cc940daf63c18f47c189347b5a6ab0). Use a clean checkout of that commit next to this repository.
 
 ```sh
-cargo build --locked --release --manifest-path ../zen-agent/Cargo.toml -p zen-personal
-pnpm stage:sidecar --source local --zen-agent-dir ../zen-agent --version v0.34.0
-pnpm stage:sidecar --verify --version v0.34.0
+engine="$(tr -d '\r\n' < apps/desktop/zen-agent.rev)"
+test "$(git -C ../zen-agent rev-parse HEAD)" = "$engine" || exit 1
+test -z "$(git -C ../zen-agent status --porcelain)" || exit 1
+cargo build --locked --release --manifest-path ../zen-agent/Cargo.toml -p zen-personal &&
+  pnpm stage:sidecar --source local --zen-agent-dir ../zen-agent --version "$engine" &&
+  pnpm stage:sidecar --verify --version "$engine"
 ```
 
-Use `--bin <path>` in place of `--zen-agent-dir` for a separately built binary. A GitHub release with a raw `zen-personal-<triple>[.exe]` asset and `SHA256SUMS.txt` can also be staged with `pnpm stage:sidecar --source release --repo ddxsoft/zen-agent --version v0.34.0`. Keep the ignored binaries directory and its manifest local.
+Use `--bin <path>` in place of `--zen-agent-dir` for a separately built binary from the same commit. To stage a published release, use `pnpm stage:sidecar --source release --repo ddxsoft/zen-agent --version <release-tag>`. It must provide a raw `zen-personal-<triple>[.exe]` file and `SHA256SUMS.txt`. Keep the ignored binaries directory and its manifest local.
 
 | Command | Purpose |
 | --- | --- |
@@ -73,7 +76,7 @@ The verifier checks the frontend, bundle tree and nonempty installers. For a pay
 
 **macOS** uses an application bundle and DMG. Use an Apple Silicon host for `aarch64-apple-darwin` or an Intel host for `x86_64-apple-darwin`.
 
-The pinned `zen-agent v0.34.0` source currently fails to build on [Apple Silicon](https://github.com/ddxsoft/zen-workbench/actions/runs/52868566626/job/163706007623) and [Intel](https://github.com/ddxsoft/zen-workbench/actions/runs/52868566626/job/163668269837). Its filesystem broker calls Linux-only APIs. These commands require a compatible, verified native `zen-personal` for the target. CI still tests the desktop shell when the pinned engine fails to compile and withholds the Mac packages.
+Build the pinned personal engine on the target Mac. Docker workspace output approval requires Linux or Windows filesystem support and remains unavailable on macOS.
 
 ```sh
 export ZEN_DESKTOP_TEST_PERSONAL_BIN="$PWD/apps/desktop/src-tauri/binaries/zen-personal-$(rustc -vV | sed -n 's/^host: //p')"
@@ -86,8 +89,8 @@ Local outputs and the default `SHA256SUMS.txt` are in `apps/desktop/src-tauri/ta
 
 ### GitHub Actions
 
-[Desktop release](.github/workflows/desktop-release.yml) runs on manual dispatch or a `desktop-v*` tag. It verifies the workspace, then starts native jobs for Windows x64 and both Mac architectures. Each target runs the five live tests only after staging and verifying its native engine. The Windows job extracts both packages, installs the MSI on its disposable runner, compares both installed executables with the extracted files and uninstalls the application. Each successful target uploads its installers and checksums. Mac artifacts include a `.app.zip` made by `ditto`.
+[Desktop release](.github/workflows/desktop-release.yml) runs on manual dispatch or a `desktop-v*` tag. After the workspace checks, native jobs build for Windows x64 and both Mac architectures. Each job runs five live tests after verifying its engine. The Windows job extracts both installers, installs the MSI on its disposable runner, compares both executables with the extracted files and uninstalls the application. Each Mac job checks the signatures, executable bits and contents of the expanded `.app.zip` and read-only mounted DMG. It verifies the binary architectures and repeats the five live tests with the engine inside the DMG. Each successful job verifies the final SHA-256 checksums and uploads the packages with the checksum file.
 
-The default engine is `ddxsoft/zen-agent` at `v0.34.0`. Only when this official release is absent, CI builds the tag's pinned commit `5379909296a4f7df161d19e712b08bb8b99dc1cf` with its lockfile. Its public dependency `ddxsoft/taiyi-llm` is pinned to `v0.4.6` and requires no repository secret. A published release with missing or invalid checksums fails verification.
+Leave `zen_agent_version` blank for the default source build. CI verifies the checkout against [the pinned commit](apps/desktop/zen-agent.rev), fetches dependencies with `cargo fetch --locked` and builds `zen-personal` with `--frozen`. The original `zen-agent v0.34.0` tag predates the Mac fix and retains its original lockfile. An explicit version selects a published release and fails if files or checksums are missing or invalid. Other repositories require an explicit release tag.
 
 For distribution, configure [Apple code signing and notarization](https://v2.tauri.app/distribute/sign/macos/) with `APPLE_SIGNING_IDENTITY`, `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID`. CI supplies Apple credentials only for the official engine repository. Without a signing identity it uses an ad-hoc signature for testing. A successful local signature check alone does not establish Developer ID trust or notarization.
