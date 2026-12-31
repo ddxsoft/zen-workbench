@@ -79,3 +79,93 @@ export interface McpRevokeToolGrantResponse {
   revoked: true;
   server: McpServerSnapshot;
 }
+
+export type McpTransport = 'stdio' | 'http' | 'sse';
+export type McpStartupPolicy = 'manual' | 'auto' | 'lazy';
+
+export interface McpHeaderEnvBinding {
+  name: 'Authorization' | 'X-API-Key';
+  env_var: string;
+  value_format: 'bearer' | 'raw';
+}
+
+export interface McpServerConfigView {
+  server_id: string;
+  display_name: string;
+  enabled: boolean;
+  transport: McpTransport;
+  command?: string;
+  args?: string[];
+  working_dir?: string;
+  env_vars?: string[];
+  url?: string;
+  header_envs?: McpHeaderEnvBinding[];
+  allow_localhost?: boolean;
+  allow_insecure_http?: boolean;
+  network_scope?: string;
+  startup_policy?: McpStartupPolicy;
+  timeout_secs?: number;
+  connect_timeout_secs?: number;
+  request_timeout_secs?: number;
+  tool_execution_timeout_secs?: number;
+  max_response_bytes?: number;
+  read_only: boolean;
+  operator_attest_read_only?: boolean;
+  allowed_tool_names?: string[];
+  allowed_tool_name_prefixes?: string[];
+  allowed_resource_uri_prefixes?: string[];
+  allowed_mutation_tools?: string[];
+  mutation_risk_class?: string;
+  mutation_scope?: string;
+  mutation_grant_ttl_secs?: number;
+  mutation_max_input_bytes?: number;
+  mutation_max_output_bytes?: number;
+}
+
+export interface McpServerConfigUpsertRequest {
+  expected_revision: number;
+  display_name?: string;
+  enabled?: boolean;
+  transport: McpTransport;
+  command?: string;
+  args?: string[];
+  working_dir?: string;
+  env_vars?: string[];
+  url?: string;
+  header_envs?: McpHeaderEnvBinding[];
+  allow_localhost?: boolean;
+  allow_insecure_http?: boolean;
+  startup_policy?: McpStartupPolicy;
+  timeout_secs?: number;
+  connect_timeout_secs?: number;
+  request_timeout_secs?: number;
+  tool_execution_timeout_secs?: number;
+  max_response_bytes?: number;
+  read_only?: boolean;
+  operator_attest_read_only?: boolean;
+  allowed_tool_names?: string[];
+  allowed_tool_name_prefixes?: string[];
+  allowed_resource_uri_prefixes?: string[];
+  allowed_mutation_tools?: string[];
+  mutation_risk_class?: string;
+  mutation_scope?: string;
+  mutation_grant_ttl_secs?: number;
+  mutation_max_input_bytes?: number;
+  mutation_max_output_bytes?: number;
+}
+
+export interface McpServerConfigResponse {
+  schema_version: typeof WORKBENCH_SCHEMA_VERSION;
+  server_id: string;
+  revision: number;
+  config: McpServerConfigView;
+  hot_reloaded?: boolean;
+}
+
+export interface McpServerConfigDeleteResponse {
+  schema_version: typeof WORKBENCH_SCHEMA_VERSION;
+  server_id: string;
+  deleted: boolean;
+  revoked_grant_count: number;
+  hot_reloaded: boolean;
+}

@@ -320,7 +320,11 @@ describe('TauriIpcTransport.fetchJson', () => {
       c.listSkillCatalog(), c.listSessionSkills(id), c.prepareSessionSkill(id, { skill_name: id }),
       c.confirmSessionSkill(id, { skill_name: id, proposal_id: id, expected_revision: 1 }),
       c.setSessionSkillStage(id, { stage: null, expected_revision: 1 }),
-      c.detachSessionSkill(id, id, 1), c.listMcpServers(), c.checkMcpServer(id),
+      c.detachSessionSkill(id, id, 1), c.listMcpServers(),
+      c.getMcpServerConfig(id),
+      c.upsertMcpServerConfig(id, { expected_revision: 0, transport: 'stdio' }),
+      c.deleteMcpServerConfig(id, 0),
+      c.checkMcpServer(id),
       c.revokeMcpServerGrants(id), c.revokeMcpToolGrant(id, id), c.listMcpGrants(id),
       c.listPrograms(), c.listProgramRuns(), c.listShellRuns(id), c.cancelShellRun(id, id),
       c.readOutputArtifact(id, id), c.getOpsMetrics(), c.getOpsExecpolicy(),
@@ -373,7 +377,7 @@ describe('TauriIpcTransport.fetchJson', () => {
       expect(request.instance_id).toBe('ws');
       return request.method + ' /api/workbench/v1' + request.path.split('?')[0];
     });
-    expect(actual).toHaveLength(58);
+    expect(actual).toHaveLength(61);
     expect(actual.sort()).toEqual(expected.sort());
   });
 

@@ -909,4 +909,251 @@ describe('SettingsDialog & Theme System', () => {
       default_workspace_skills: ['research'],
     });
   });
+
+  it('lights up live MCP server config CRUD with structured header_envs and 409 recovery when mcp_config_write is enabled', async () => {
+    const calls: Array<{ method: string; path: string; body?: unknown }> = [];
+    let upsertConflictOnce = true;
+    let remoteRev = 1;
+    let servers = [
+      {
+        server_id: 'github_remote',
+        display_name: 'GitHub Remote',
+        enabled: true,
+        transport: 'http',
+        read_only: false,
+        runtime_state: 'ready',
+        active_mutation_grant_count: 1,
+        descriptor_hint_conflicts: [],
+      },
+    ];
+    let configs: Record<string, { revision: number; config: Record<string, unknown> }> = {
+      github_remote: {
+        revision: remoteRev,
+        config: {
+          server_id: 'github_remote',
+          display_name: 'GitHub Remote',
+          enabled: true,
+          transport: 'http',
+          url: 'https://mcp.github.example/mcp',
+          header_envs: [
+            { name: 'Authorization', env_var: 'GITHUB_TOKEN', value_format: 'bearer' },
+          ],
+          allow_localhost: false,
+          allow_insecure_http: false,
+          network_scope: 'https://mcp.github.example',
+          startup_policy: 'manual',
+          read_only: false,
+          allowed_mutation_tools: ['create_issue'],
+          mutation_risk_class: 'write_external',
+        },
+      },
+    };
+
+    const client = new WorkbenchClient({
+      kind: 'browser-same-origin',
+      supportsCrossPortInstances: false,
+      getCredentials: () => CREDS,
+      setCredentials: () => {},
+      async fetchJson<T>(path: string, init?: WorkbenchRequestInit): Promise<T> {
+        const method = init?.method ?? 'GET';
+        const route = path.split('?')[0]!;
+        calls.push({ method, path, body: init?.body });
+
+        if (route === '/capabilities') {
+          return {
+            schema_version: 'zen.workbench/v1',
+            edition: 'personal',
+            workspace_id: 'ws-batch3',
+            listen_address: '127.0.0.1:0',
+            max_sse_connections: 4,
+            features: {
+              fixed_program: true,
+              execpolicy: true,
+              output_artifacts: true,
+              skill_stages: true,
+              plan_mode: true,
+              sse_events: true,
+              shell_async: true,
+              mcp_write: true,
+              mcp_remote_write: true,
+              mcp_controls: true,
+              provider_control: false,
+              provider_config_write: false,
+              web_search_config: false,
+              zenkb_config: false,
+              skills_config_write: false,
+              mcp_config_write: true,
+              workspace_files: true,
+              memories: true,
+            },
+          } as T;
+        }
+        if (route === '/mcp/servers' && method === 'GET') {
+          return { schema_version: 'zen.workbench/v1', items: servers } as T;
+        }
+        const cfgMatch = /^\/mcp\/servers\/([^/]+)\/config$/.exec(route);
+        if (cfgMatch) {
+          const sid = decodeURIComponent(cfgMatch[1]!);
+          if (method === 'GET') {
+            const entry = configs[sid];
+            if (!entry) throw new WorkbenchApiError(404, 'workbench.not_found', 'missing', false);
+            return {
+              schema_version: 'zen.workbench/v1',
+              server_id: sid,
+              revision: entry.revision,
+              config: entry.config,
+            } as T;
+          }
+          if (method === 'PUT') {
+            if (sid === 'github_remote' && upsertConflictOnce) {
+              upsertConflictOnce = false;
+              remoteRev = 2;
+              configs.github_remote!.revision = 2;
+              throw new WorkbenchApiError(409, 'workbench.conflict', 'stale revision', false);
+            }
+            const body = init?.body as Record<string, unknown>;
+            const nextRev = (configs[sid]?.revision ?? 0) + 1;
+            configs[sid] = {
+              revision: nextRev,
+              config: {
+                server_id: sid,
+                display_name: (body.display_name as string) || sid,
+                enabled: Boolean(body.enabled),
+                transport: body.transport,
+                command: body.command,
+                args: body.args ?? [],
+                env_vars: body.env_vars ?? [],
+                url: body.url,
+                header_envs: body.header_envs ?? [],
+                allow_localhost: Boolean(body.allow_localhost),
+                allow_insecure_http: Boolean(body.allow_insecure_http),
+                network_scope: body.transport !== 'stdio' ? 'https://mcp.github.example' : undefined,
+                startup_policy: body.startup_policy ?? 'manual',
+                read_only: Boolean(body.read_only),
+                allowed_mutation_tools: body.allowed_mutation_tools ?? [],
+                mutation_risk_class: body.mutation_risk_class,
+              },
+            };
+            if (!servers.some((s) => s.server_id === sid)) {
+              servers = [
+                ...servers,
+                {
+                  server_id: sid,
+                  display_name: (body.display_name as string) || sid,
+                  enabled: Boolean(body.enabled),
+                  transport: body.transport as string,
+                  read_only: Boolean(body.read_only),
+                  runtime_state: 'configured',
+                  active_mutation_grant_count: 0,
+                  descriptor_hint_conflicts: [],
+                },
+              ];
+            }
+            return {
+              schema_version: 'zen.workbench/v1',
+              server_id: sid,
+              revision: nextRev,
+              config: configs[sid]!.config,
+              hot_reloaded: true,
+            } as T;
+          }
+          if (method === 'DELETE') {
+            delete configs[sid];
+            servers = servers.filter((s) => s.server_id !== sid);
+            return {
+              schema_version: 'zen.workbench/v1',
+              server_id: sid,
+              deleted: true,
+              revoked_grant_count: 2,
+              hot_reloaded: true,
+            } as T;
+          }
+        }
+        if (route === '/sessions') return { items: [] } as T;
+        if (route === '/skills/catalog') return { items: [] } as T;
+        if (route === '/programs/runs') return { items: [] } as T;
+        throw new Error(`Unhandled mock request: ${method} ${path}`);
+      },
+      async openEventStream(_path, options) {
+        options.onOpen?.();
+        await new Promise<void>((resolve) => {
+          options.signal.addEventListener('abort', () => resolve(), { once: true });
+        });
+      },
+    });
+
+    render(<ZenWorkbenchApp client={client} initialCredentials={CREDS} />);
+    fireEvent.click(await screen.findByTestId('open-settings-button'));
+    fireEvent.click(await screen.findByTestId('settings-nav-mcp'));
+
+    const section = await screen.findByTestId('settings-section-mcp');
+    const saveBtn = screen.getByRole('button', { name: 'Save MCP Server' });
+    expect(saveBtn).toBeEnabled();
+
+    // Load existing remote server config
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit MCP server github_remote' }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'GET' && c.path === '/mcp/servers/github_remote/config')).toBe(true)
+    );
+    expect((screen.getByLabelText('MCP Authorization Bearer Env Var') as HTMLInputElement).value).toBe(
+      'GITHUB_TOKEN'
+    );
+    expect(section).toHaveTextContent('Derived network_scope (read-only): https://mcp.github.example');
+
+    // First save hits 409 conflict and reloads rev 2
+    fireEvent.click(saveBtn);
+    expect(await screen.findByRole('status')).toHaveTextContent('409');
+    await waitFor(() => expect(section).toHaveTextContent('rev 2'));
+
+    // Second save succeeds with structured header_envs and NO network_scope
+    fireEvent.change(screen.getByLabelText('MCP X-API-Key Env Var'), {
+      target: { value: 'GH_BACKUP_KEY' },
+    });
+    fireEvent.click(saveBtn);
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'Saved MCP server "github_remote" (rev 3) · hot-reloaded'
+      )
+    );
+    const remotePut = calls
+      .filter((c) => c.method === 'PUT' && c.path === '/mcp/servers/github_remote/config')
+      .at(-1)?.body as Record<string, unknown>;
+    expect(remotePut).not.toHaveProperty('network_scope');
+    expect(remotePut).toMatchObject({
+      expected_revision: 2,
+      transport: 'http',
+      header_envs: [
+        { name: 'Authorization', env_var: 'GITHUB_TOKEN', value_format: 'bearer' },
+        { name: 'X-API-Key', env_var: 'GH_BACKUP_KEY', value_format: 'raw' },
+      ],
+    });
+
+    // Create new read-only stdio server
+    fireEvent.click(screen.getByRole('button', { name: 'New Server' }));
+    fireEvent.change(screen.getByLabelText('MCP Server ID'), { target: { value: 'local_docs' } });
+    fireEvent.click(saveBtn);
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'Saved MCP server "local_docs" (rev 1) · hot-reloaded'
+      )
+    );
+    const stdioPut = calls
+      .filter((c) => c.method === 'PUT' && c.path === '/mcp/servers/local_docs/config')
+      .at(-1)?.body as Record<string, unknown>;
+    expect(stdioPut).toMatchObject({ expected_revision: 0, transport: 'stdio', read_only: true });
+    expect(stdioPut).not.toHaveProperty('allowed_mutation_tools');
+    expect(stdioPut).not.toHaveProperty('mutation_risk_class');
+
+    // Delete newly created server
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete MCP server local_docs' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) => c.method === 'DELETE' && c.path === '/mcp/servers/local_docs/config?expected_revision=1'
+        )
+      ).toBe(true)
+    );
+    expect(await screen.findByRole('status')).toHaveTextContent('revoked 2 grant(s)');
+  });
 });

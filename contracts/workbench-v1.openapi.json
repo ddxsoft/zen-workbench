@@ -576,6 +576,74 @@
         }
       }
     },
+    "/api/workbench/v1/mcp/servers/{server_id}/config": {
+      "get": {
+        "operationId": "getMcpServerConfig",
+        "tags": ["mcp"],
+        "summary": "Read editable MCP server TOML configuration and revision",
+        "parameters": [
+          { "name": "server_id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Redacted MCP server configuration snapshot",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/McpServerConfigResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      },
+      "put": {
+        "operationId": "upsertMcpServerConfig",
+        "tags": ["mcp"],
+        "summary": "Validate, atomically persist, and hot-reload an MCP server TOML configuration",
+        "parameters": [
+          { "name": "server_id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/McpServerConfigUpsertRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Persisted MCP server configuration and hot-reload status",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/McpServerConfigResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      },
+      "delete": {
+        "operationId": "deleteMcpServerConfig",
+        "tags": ["mcp"],
+        "summary": "Delete an MCP server TOML configuration, revoke grants, and detach runtime state",
+        "parameters": [
+          { "name": "server_id", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "expected_revision", "in": "query", "required": true, "schema": { "type": "integer", "minimum": 0 } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted MCP server configuration outcome",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/McpServerConfigDeleteResponse" }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
     "/api/workbench/v1/mcp/servers/{server_id}/check": {
       "post": {
         "operationId": "checkMcpServer",
@@ -2031,6 +2099,110 @@
           "schema_version": { "type": "string", "const": "zen.workbench/v1" },
           "revision": { "type": "integer", "minimum": 0 },
           "config": { "type": "object" },
+          "hot_reloaded": { "type": "boolean" }
+        }
+      },
+      "McpHeaderEnvBinding": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "env_var", "value_format"],
+        "properties": {
+          "name": { "type": "string", "enum": ["Authorization", "X-API-Key"] },
+          "env_var": { "type": "string" },
+          "value_format": { "type": "string", "enum": ["bearer", "raw"] }
+        }
+      },
+      "McpServerConfigView": {
+        "type": "object",
+        "required": ["server_id", "display_name", "enabled", "transport", "read_only"],
+        "properties": {
+          "server_id": { "type": "string" },
+          "display_name": { "type": "string" },
+          "enabled": { "type": "boolean" },
+          "transport": { "type": "string", "enum": ["stdio", "http", "sse"] },
+          "command": { "type": "string" },
+          "args": { "type": "array", "items": { "type": "string" } },
+          "working_dir": { "type": "string" },
+          "env_vars": { "type": "array", "items": { "type": "string" } },
+          "url": { "type": "string" },
+          "header_envs": { "type": "array", "items": { "$ref": "#/components/schemas/McpHeaderEnvBinding" } },
+          "allow_localhost": { "type": "boolean" },
+          "allow_insecure_http": { "type": "boolean" },
+          "network_scope": { "type": "string" },
+          "startup_policy": { "type": "string", "enum": ["manual", "auto", "lazy"] },
+          "timeout_secs": { "type": "integer" },
+          "connect_timeout_secs": { "type": "integer" },
+          "request_timeout_secs": { "type": "integer" },
+          "tool_execution_timeout_secs": { "type": "integer" },
+          "max_response_bytes": { "type": "integer" },
+          "read_only": { "type": "boolean" },
+          "operator_attest_read_only": { "type": "boolean" },
+          "allowed_tool_names": { "type": "array", "items": { "type": "string" } },
+          "allowed_tool_name_prefixes": { "type": "array", "items": { "type": "string" } },
+          "allowed_resource_uri_prefixes": { "type": "array", "items": { "type": "string" } },
+          "allowed_mutation_tools": { "type": "array", "items": { "type": "string" } },
+          "mutation_risk_class": { "type": "string" },
+          "mutation_scope": { "type": "string" },
+          "mutation_grant_ttl_secs": { "type": "integer" },
+          "mutation_max_input_bytes": { "type": "integer" },
+          "mutation_max_output_bytes": { "type": "integer" }
+        }
+      },
+      "McpServerConfigUpsertRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["expected_revision", "transport"],
+        "properties": {
+          "expected_revision": { "type": "integer", "minimum": 0 },
+          "display_name": { "type": "string" },
+          "enabled": { "type": "boolean" },
+          "transport": { "type": "string", "enum": ["stdio", "http", "sse"] },
+          "command": { "type": "string" },
+          "args": { "type": "array", "items": { "type": "string" } },
+          "working_dir": { "type": "string" },
+          "env_vars": { "type": "array", "items": { "type": "string" } },
+          "url": { "type": "string" },
+          "header_envs": { "type": "array", "items": { "$ref": "#/components/schemas/McpHeaderEnvBinding" } },
+          "allow_localhost": { "type": "boolean" },
+          "allow_insecure_http": { "type": "boolean" },
+          "startup_policy": { "type": "string", "enum": ["manual", "auto", "lazy"] },
+          "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 120 },
+          "connect_timeout_secs": { "type": "integer", "minimum": 1, "maximum": 120 },
+          "request_timeout_secs": { "type": "integer", "minimum": 1, "maximum": 120 },
+          "tool_execution_timeout_secs": { "type": "integer", "minimum": 1, "maximum": 300 },
+          "max_response_bytes": { "type": "integer", "minimum": 1, "maximum": 10485760 },
+          "read_only": { "type": "boolean" },
+          "operator_attest_read_only": { "type": "boolean" },
+          "allowed_tool_names": { "type": "array", "items": { "type": "string" } },
+          "allowed_tool_name_prefixes": { "type": "array", "items": { "type": "string" } },
+          "allowed_resource_uri_prefixes": { "type": "array", "items": { "type": "string" } },
+          "allowed_mutation_tools": { "type": "array", "items": { "type": "string" } },
+          "mutation_risk_class": { "type": "string" },
+          "mutation_scope": { "type": "string" },
+          "mutation_grant_ttl_secs": { "type": "integer", "minimum": 60, "maximum": 604800 },
+          "mutation_max_input_bytes": { "type": "integer", "minimum": 1024, "maximum": 1048576 },
+          "mutation_max_output_bytes": { "type": "integer", "minimum": 1024, "maximum": 131072 }
+        }
+      },
+      "McpServerConfigResponse": {
+        "type": "object",
+        "required": ["schema_version", "server_id", "revision", "config"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "server_id": { "type": "string" },
+          "revision": { "type": "integer", "minimum": 0 },
+          "config": { "$ref": "#/components/schemas/McpServerConfigView" },
+          "hot_reloaded": { "type": "boolean" }
+        }
+      },
+      "McpServerConfigDeleteResponse": {
+        "type": "object",
+        "required": ["schema_version", "server_id", "deleted", "revoked_grant_count", "hot_reloaded"],
+        "properties": {
+          "schema_version": { "type": "string", "const": "zen.workbench/v1" },
+          "server_id": { "type": "string" },
+          "deleted": { "type": "boolean" },
+          "revoked_grant_count": { "type": "integer", "minimum": 0 },
           "hot_reloaded": { "type": "boolean" }
         }
       },

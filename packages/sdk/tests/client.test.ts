@@ -334,4 +334,58 @@ describe('WorkbenchClient', () => {
       });
     }
   });
+
+  it('serializes batch 3 MCP server config operations and propagates 409/400 errors', async () => {
+    const { calls, transport } = createMockTransport();
+    const client = new WorkbenchClient(transport);
+
+    const mcpConfigBody = {
+      expected_revision: 1,
+      display_name: 'GitHub Remote',
+      enabled: true,
+      transport: 'http' as const,
+      url: 'https://mcp.example.com/mcp',
+      header_envs: [
+        { name: 'Authorization' as const, env_var: 'GITHUB_TOKEN', value_format: 'bearer' as const },
+      ],
+      startup_policy: 'manual' as const,
+      read_only: false,
+      mutation_risk_class: 'write_external',
+      allowed_mutation_tools: ['create_issue'],
+    };
+
+    await client.getMcpServerConfig('srv/remote');
+    await client.upsertMcpServerConfig('srv/remote', mcpConfigBody);
+    await client.deleteMcpServerConfig('srv/remote', 2);
+
+    expect(calls[0]).toEqual({ path: '/mcp/servers/srv%2Fremote/config', init: undefined });
+    expect(calls[1]).toEqual({
+      path: '/mcp/servers/srv%2Fremote/config',
+      init: { method: 'PUT', body: mcpConfigBody },
+    });
+    expect(calls[2]).toEqual({
+      path: '/mcp/servers/srv%2Fremote/config?expected_revision=2',
+      init: { method: 'DELETE' },
+    });
+
+    for (const [status, code] of [
+      [409, 'workbench.conflict'],
+      [400, 'workbench.invalid_input'],
+    ] as const) {
+      const failingClient = new WorkbenchClient({
+        ...transport,
+        async fetchJson() {
+          throw new WorkbenchApiError(status, code, `failed with ${status}`, false);
+        },
+      });
+      await expect(failingClient.upsertMcpServerConfig('srv', mcpConfigBody)).rejects.toMatchObject({
+        status,
+        code,
+      });
+      await expect(failingClient.deleteMcpServerConfig('srv', 2)).rejects.toMatchObject({
+        status,
+        code,
+      });
+    }
+  });
 });

@@ -14,6 +14,9 @@ import type {
   McpRevokeServerGrantsResponse,
   McpRevokeToolGrantResponse,
   McpServerCheckResponse,
+  McpServerConfigDeleteResponse,
+  McpServerConfigResponse,
+  McpServerConfigUpsertRequest,
   McpServerListResponse,
   MemoryItemResponse,
   MemoryListResponse,
@@ -79,7 +82,7 @@ function withQuery(path: string, params: Record<string, string | number | boolea
 const enc = (value: string): string => encodeURIComponent(value);
 
 /**
- * Typed client covering all 53 distinct paths / 59 operations of `zen.workbench/v1`.
+ * Typed client covering all 54 distinct paths / 62 operations of `zen.workbench/v1`.
  */
 export class WorkbenchClient {
   readonly transport: WorkbenchTransport;
@@ -244,10 +247,36 @@ export class WorkbenchClient {
     );
   }
 
-  // --- MCP (5 ops) ---
+  // --- MCP (8 ops) ---
 
   listMcpServers(): Promise<McpServerListResponse> {
     return this.transport.fetchJson('/mcp/servers');
+  }
+
+  getMcpServerConfig(serverId: string): Promise<McpServerConfigResponse> {
+    return this.transport.fetchJson(`/mcp/servers/${enc(serverId)}/config`);
+  }
+
+  upsertMcpServerConfig(
+    serverId: string,
+    body: McpServerConfigUpsertRequest
+  ): Promise<McpServerConfigResponse> {
+    return this.transport.fetchJson(`/mcp/servers/${enc(serverId)}/config`, {
+      method: 'PUT',
+      body,
+    });
+  }
+
+  deleteMcpServerConfig(
+    serverId: string,
+    expectedRevision: number
+  ): Promise<McpServerConfigDeleteResponse> {
+    return this.transport.fetchJson(
+      withQuery(`/mcp/servers/${enc(serverId)}/config`, {
+        expected_revision: expectedRevision,
+      }),
+      { method: 'DELETE' }
+    );
   }
 
   checkMcpServer(serverId: string): Promise<McpServerCheckResponse> {
