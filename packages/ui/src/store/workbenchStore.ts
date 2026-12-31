@@ -43,6 +43,37 @@ export interface EmbeddedSessionOptions {
 
 type EmbeddedHost = () => EmbeddedSessionOptions;
 
+interface SessionTurn {
+  sequenceNo: number;
+  turnId?: string;
+  taskId?: string;
+  prompt?: string;
+  status?: 'COMPLETED' | 'CANCELED' | 'FAILED';
+  message?: string;
+}
+
+function turnOutcome(event: WorkbenchSseEvent): SessionTurn | null {
+  const sequenceNo = event.sequence_no;
+  const { turn_id, task_id, display_message } = event.payload;
+  const turnId = typeof turn_id === 'string' && turn_id ? turn_id : undefined;
+  const taskId = typeof task_id === 'string' && task_id ? task_id : undefined;
+  switch (event.event_type) {
+    case 'AssistantTurnCompleted':
+    case 'TurnCompleted':
+      return { sequenceNo, turnId, taskId, status: 'COMPLETED' };
+    case 'TurnCancelled':
+      return { sequenceNo, turnId, taskId, status: 'CANCELED' };
+    case 'AssistantTurnInterrupted':
+    case 'AssistantTurnFailed':
+      return {
+        sequenceNo, turnId, taskId, status: 'FAILED',
+        message: typeof display_message === 'string' ? display_message.trim() : undefined,
+      };
+    default:
+      return null;
+  }
+}
+
 export interface WorkbenchStoreState {
   client: WorkbenchClient | null;
   host?: EmbeddedHost;
@@ -63,7 +94,9 @@ export interface WorkbenchStoreState {
   sessionMissing: boolean;
   snapshotRequest: number;
   transcript: TranscriptItem[];
+  transcriptThrough: number;
   streamState: SessionStreamState;
+  latestTurn: SessionTurn | null;
 
   pendingApprovals: ApprovalCard[];
   pendingInteraction: PendingInteractionResponse | null;
@@ -112,7 +145,9 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
   sessionMissing: false,
   snapshotRequest: 0,
   transcript: [],
+  transcriptThrough: 0,
   streamState: createInitialSessionStreamState(),
+  latestTurn: null,
 
   pendingApprovals: [],
   pendingInteraction: null,
@@ -129,6 +164,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
     set({
       client,
       host,
+      latestTurn: null,
       registry: registry ?? get().registry,
     });
   },
@@ -294,7 +330,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
     if (!host || (!sessionMissing && activeSession?.lifecycle_state !== 'INTERRUPTED')) return;
     get().stopEventStream();
     set({
-      activeSessionId: null, activeSession: null, sessionMissing: false,
+      activeSessionId: null, activeSession: null, sessionMissing: false, latestTurn: null, transcriptThrough: 0,
       transcript: [], streamState: createInitialSessionStreamState(), pendingApprovals: [],
       pendingInteraction: null, programRuns: [], sseStatus: 'idle', bannerError: null, authNotice: null,
     });
@@ -313,6 +349,8 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
       streamAbort: controller,
       activeSessionId: sessionId,
       activeSession: null,
+      latestTurn: null,
+      transcriptThrough: 0,
       sessionMissing: false,
       streamState: {
         ...createInitialSessionStreamState(),
@@ -333,6 +371,9 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
       return;
     }
 
+    // Standalone sessions replay from the beginning to reconstruct stop directives.
+    // Earlier terminal events must not overwrite the current session snapshot.
+    const snapshotThrough = host ? 0 : get().activeSession?.runtime_event_count ?? 0;
     void connectSessionEventStream({
       transport: client.transport,
       sessionId,
@@ -346,22 +387,72 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
       },
       onEvent: (event) => {
         if (signal.aborted || event.session_id !== sessionId) return;
-        if (host && event.event_type === 'WatchCursorOutOfRange') {
+        if (event.event_type === 'WatchCursorOutOfRange') {
           void get().selectSession(sessionId, 'snapshot');
           return;
         }
         const prev = get().streamState;
         const nextStream = reduceWorkbenchEvent(prev, event);
         if (nextStream === prev || (host && nextStream.lastSequenceNo <= prev.lastSequenceNo)) return;
-        set({ streamState: nextStream });
-        if (host && event.event_type === 'TaskStateChanged' && typeof event.payload.to_state === 'string') {
+        const outcome = turnOutcome(event);
+        if (!host && event.sequence_no > 0 && event.sequence_no <= snapshotThrough) {
           const session = get().activeSession;
-          if (session) set({ activeSession: { ...session, latest_task_lifecycle_state: event.payload.to_state } });
+          const restoredFailure = outcome?.status === 'FAILED' && outcome.taskId &&
+            outcome.taskId === session?.latest_task_id && session.latest_task_lifecycle_state === 'FAILED';
+          // The transcript omits in-progress deltas and tool starts.
+          const live = session?.latest_task_id && session.latest_task_id === event.payload.task_id &&
+            ['EXECUTING', 'WAITING_TOOL', 'WAITING_APPROVAL', 'WAITING_INTERACTION'].includes(session.latest_task_lifecycle_state ?? '') &&
+            ['AssistantDelta', 'TurnDelta', 'ToolCallStarted', 'ToolCallCompleted'].includes(event.event_type);
+          set({
+            streamState: live ? nextStream : { ...nextStream, events: prev.events },
+            ...(restoredFailure && { latestTurn: outcome }),
+          });
+          return;
+        }
+        set({ streamState: nextStream });
+        if (event.event_type === 'TaskStateChanged' && typeof event.payload.to_state === 'string') {
+          const session = get().activeSession;
+          if (session) set({ activeSession: {
+            ...session,
+            latest_task_lifecycle_state: event.payload.to_state,
+            ...(typeof event.payload.task_id === 'string' && { latest_task_id: event.payload.task_id }),
+          } });
         }
         host?.().onRuntimeEvent?.(event);
-        if (event.event_type === 'AssistantTurnCompleted' || event.event_type === 'TurnCompleted') {
-          const turnId = event.payload.turn_id;
-          host?.().onTurnSettled?.({ sessionId, turnId: typeof turnId === 'string' ? turnId : undefined });
+        if (!host && event.event_type === 'UserPromptSubmitted') {
+          const { turn_id, prompt_text } = event.payload;
+          const session = get().activeSession;
+          set({
+            latestTurn: {
+              sequenceNo: event.sequence_no,
+              turnId: typeof turn_id === 'string' && turn_id ? turn_id : undefined,
+              prompt: typeof prompt_text === 'string' ? prompt_text : undefined,
+            },
+            activeSession: session && { ...session, latest_task_lifecycle_state: 'QUEUED' },
+          });
+        }
+        const interrupted = event.event_type === 'SessionInterrupted';
+        if (outcome || interrupted) {
+          if (!host) {
+            const session = get().activeSession;
+            if (outcome) {
+              const submitted = get().latestTurn;
+              const prompt = outcome.turnId && outcome.turnId === submitted?.turnId ? submitted.prompt : undefined;
+              set({
+                latestTurn: { ...outcome, prompt },
+                activeSession: session && {
+                  ...session,
+                  latest_task_id: outcome.taskId ?? session.latest_task_id,
+                  latest_task_lifecycle_state: outcome.status,
+                },
+              });
+            } else if (session) {
+              set({ activeSession: { ...session, lifecycle_state: 'INTERRUPTED' } });
+            }
+          }
+          if (outcome?.status === 'COMPLETED') {
+            host?.().onTurnSettled?.({ sessionId, turnId: outcome.turnId });
+          }
           void get().refreshActiveSession().then(() => {
             if (signal.aborted) return;
             const cur = get().streamState;
@@ -369,8 +460,6 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
             set({ streamState: { ...cur, events } });
           });
         } else if (
-          (host && (event.event_type === 'AssistantTurnFailed' ||
-            event.event_type === 'TurnCancelled' || event.event_type === 'SessionInterrupted')) ||
           event.event_type === 'ApprovalRequired' ||
           event.event_type === 'ApprovalRequested' ||
           event.event_type === 'ApprovalResolved' ||
@@ -437,10 +526,15 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
       if (resetCursor && (!Number.isSafeInteger(cursor) || cursor < 0)) {
         throw new Error('Invalid transcript cursor');
       }
+      // A terminal event can win the race with a snapshot taken while this
+      // same task was executing. Never carry that outcome over to a new task.
+      const outcome = get().latestTurn;
+      const settled = !host && outcome?.status && outcome.taskId && outcome.taskId === session.latest_task_id;
       set({
-        activeSession: session,
+        activeSession: settled ? { ...session, latest_task_lifecycle_state: outcome.status } : session,
         ...(host && get().sseStatus === 'connected' && { connected: true, authNotice: null }),
         transcript: transcript.items,
+        transcriptThrough: cursor ?? session.runtime_event_count ?? 0,
         pendingApprovals: approvals.items,
         pendingInteraction: interaction,
         shellRuns,

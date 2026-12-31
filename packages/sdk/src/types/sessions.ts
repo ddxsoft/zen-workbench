@@ -21,6 +21,7 @@ export interface SessionListItem {
 
 export interface SessionSummary extends SessionListItem {
   schema_version: typeof WORKBENCH_SCHEMA_VERSION;
+  latest_task_id?: string | null;
 }
 
 export interface SessionListResponse {

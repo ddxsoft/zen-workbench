@@ -15,7 +15,7 @@ export function ChatTimeline({ plugins = [] }: ChatTimelineProps) {
   const liveDeltas = streamState.events
     .filter((ev) => ev.event_type === 'TurnDelta' || ev.event_type === 'AssistantDelta')
     .map((ev) => {
-      const text = ev.payload.text ?? ev.payload.delta ?? ev.payload.content;
+      const text = ev.payload.delta_text ?? ev.payload.text ?? ev.payload.delta ?? ev.payload.content;
       return typeof text === 'string' ? text : '';
     })
     .join('');

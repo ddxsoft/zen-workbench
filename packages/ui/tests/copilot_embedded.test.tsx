@@ -240,6 +240,31 @@ it('notifies the host of admission only after a successful turn and keeps reject
   await waitFor(() => expect(onTurnAccepted).toHaveBeenCalledWith('t1'));
 });
 
+it('keeps the admission callback when the same session resets its cursor during a POST', async () => {
+  const { props, streams } = setup();
+  let accept!: () => void;
+  const response = new Promise<void>(resolve => { accept = resolve; });
+  const submit = vi.spyOn(props.client, 'submitTurn').mockImplementation(async () => {
+    await response;
+    return { session_id: 'A', turn_id: 't1', status: 'accepted', events_url: '/events', schema_version: 'zen.workbench/v1' };
+  });
+  const onTurnAccepted = vi.fn();
+  const onTurnRejected = vi.fn();
+  render(<ZenCopilotPanel {...props} resume={resume} prepareTurn={prompt => ({ prompt, turn_id: 't1' })}
+    onTurnAccepted={onTurnAccepted} onTurnRejected={onTurnRejected} />);
+  await waitFor(() => expect(streams).toHaveLength(1));
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'continue' } });
+  fireEvent.click(screen.getByText('Send'));
+  await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+  await act(async () => streams[0]!.onEvent({
+    ...completed, sequence_no: 0, event_type: 'WatchCursorOutOfRange', payload: {},
+  }));
+  await waitFor(() => expect(streams).toHaveLength(2));
+  await act(async () => { accept(); });
+  expect(onTurnAccepted).toHaveBeenCalledWith('t1');
+  expect(onTurnRejected).not.toHaveBeenCalled();
+});
+
 it('does not let a pre-failure EXECUTING snapshot lock sending after a denied tool', async () => {
   const { props, streams } = setup();
   render(<ZenCopilotPanel {...props} resume={resume} />);

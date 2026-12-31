@@ -1233,6 +1233,7 @@
           "plan_mode": { "type": "boolean" },
           "runtime_event_count": { "type": "integer" },
           "last_event_type": { "type": ["string", "null"] },
+          "latest_task_id": { "type": ["string", "null"] },
           "latest_task_lifecycle_state": { "type": ["string", "null"] },
           "latest_approval_request_id": { "type": ["string", "null"] },
           "latest_approval_request_state": { "type": ["string", "null"] }

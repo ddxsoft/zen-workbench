@@ -71,6 +71,8 @@ function resetWorkbenchStore() {
     sessions: [],
     activeSessionId: null,
     activeSession: null,
+    latestTurn: null,
+    transcriptThrough: 0,
     transcript: [],
     streamState: createInitialSessionStreamState(),
     pendingApprovals: [],

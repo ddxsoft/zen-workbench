@@ -1,12 +1,45 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { OctagonX, Send, Square } from 'lucide-react';
+import type { SubmitTurnRequest, TranscriptItem } from '@zen-agent/workbench-sdk';
 import { useWorkbenchStore } from '../../store/workbenchStore.js';
+
+interface AcceptedTurn {
+  sessionId: string;
+  turnId: string;
+  submittedAfter: number;
+  previousTaskId?: string | null;
+  body: SubmitTurnRequest;
+}
+
+function lastUnansweredPrompt(items: TranscriptItem[]) {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]!;
+    if (item.role === 'tool' || item.source_event_type === 'AssistantTurnInterrupted') continue;
+    return item.role === 'user' ? item : null;
+  }
+  return null;
+}
+
+function hasLaterPrompt(items: TranscriptItem[], saved: TranscriptItem, request: AcceptedTurn) {
+  const sequence = saved.sequence_no ?? 0;
+  if (sequence <= request.submittedAfter) return false;
+  // Two clients can send identical text. Only the first new user item can
+  // belong to this request, even if neither submission was streamed.
+  return (saved.text ?? saved.content) !== request.body.prompt || items.some((item) =>
+    item.role === 'user' && (item.sequence_no ?? 0) > request.submittedAfter && (item.sequence_no ?? 0) < sequence);
+}
 
 export function TurnComposer({ embedded = false, canSubmit = true } = {}) {
   const host = useWorkbenchStore((s) => s.host);
+  const session = useWorkbenchStore((s) => s.activeSession);
+  const transcript = useWorkbenchStore((s) =>
+    !embedded && (!s.latestTurn || s.transcriptThrough >= s.latestTurn.sequenceNo) ? s.transcript : null);
+  const saved = transcript && lastUnansweredPrompt(transcript);
+  const latest = useWorkbenchStore((s) => s.latestTurn);
   const restoring = useWorkbenchStore((s) => Boolean(s.activeSessionId && !s.activeSession));
-  const readOnly = !canSubmit || (embedded && restoring);
-  const waiting = useWorkbenchStore((s) => embedded && (
+  const interrupted = !embedded && session?.lifecycle_state === 'INTERRUPTED';
+  const readOnly = !canSubmit || restoring || interrupted;
+  const waiting = useWorkbenchStore((s) => (
     s.pendingApprovals.length > 0 || !!s.pendingInteraction?.interaction ||
     ['QUEUED', 'PLANNED', 'EXECUTING', 'WAITING_TOOL', 'WAITING_APPROVAL', 'WAITING_INTERACTION']
       .includes(s.activeSession?.latest_task_lifecycle_state ?? '')
@@ -21,22 +54,44 @@ export function TurnComposer({ embedded = false, canSubmit = true } = {}) {
   const [prompt, setPrompt] = useState('');
   const [subagentPreset, setSubagentPreset] = useState<'' | 'readonly' | 'web_research'>('');
   const [selectedSkill, setSelectedSkill] = useState('');
-  const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
+  const [accepted, setAccepted] = useState<AcceptedTurn | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    setActiveTurnId(null);
+    setAccepted((prev) => prev?.sessionId === activeSessionId ? prev : null);
   }, [activeSessionId]);
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    const text = prompt.trim();
-    if (!client || !text || readOnly || submitting || waiting) return;
+  // The stream can settle the turn before the POST returns its acceptance.
+  const local = accepted?.sessionId === activeSessionId ? accepted : null;
+  const streamed = local && latest && latest.sequenceNo <= local.submittedAfter ? null : latest;
+  // A refresh can reveal another client's task before its stream reconnects.
+  const superseded = streamed
+    ? (saved?.sequence_no ?? 0) > streamed.sequenceNo ||
+      (streamed.taskId && session?.latest_task_id && streamed.taskId !== session.latest_task_id &&
+        (session.runtime_event_count ?? 0) >= streamed.sequenceNo)
+    : local && transcript && saved && hasLaterPrompt(transcript, saved, local);
+  const currentTurn = superseded ? null : streamed;
+  const sent = superseded || (currentTurn?.turnId && currentTurn.turnId !== local?.turnId) ? null : local;
+  const snapshotMatches = !sent || (session?.latest_task_id && session.latest_task_id !== sent.previousTaskId);
+  const status = currentTurn?.status ?? (snapshotMatches ? session?.latest_task_lifecycle_state : null);
+  const settled = !embedded && ['COMPLETED', 'CANCELED', 'CANCELLED', 'FAILED'].includes(status ?? '');
+  const activeTurnId = !settled && !interrupted ? sent?.turnId : null;
+  const failed = !embedded && status === 'FAILED';
+  const retryText = currentTurn?.prompt ?? saved?.text ?? saved?.content;
+  // Snapshot text alone cannot prove which turn selected skills or a preset.
+  const original = sent && sent.turnId === currentTurn?.turnId ? sent.body : null;
+  const retryBody = failed ? original ?? (retryText ? {
+    prompt: retryText, interaction_capabilities: ['question', 'plan_review'],
+  } : null) : null;
+
+  const submit = async (retry?: SubmitTurnRequest) => {
+    const text = retry?.prompt ?? prompt.trim();
+    if (!client || !text || !canSubmit || restoring || submitting || waiting || (interrupted && !retry)) return;
     setSubmitting(true);
     let prepared: string | undefined;
     try {
       // Capture the host context before creating a session can yield to the user.
-      const body = host?.().prepareTurn?.(text) ?? {
+      const body = retry ?? host?.().prepareTurn?.(text) ?? {
         prompt: text,
         interaction_capabilities: ['question', 'plan_review'],
         ...(!embedded && {
@@ -45,20 +100,27 @@ export function TurnComposer({ embedded = false, canSubmit = true } = {}) {
         }),
       };
       prepared = 'turn_id' in body ? body.turn_id ?? undefined : undefined;
-      let sid = activeSessionId;
+      let sid = interrupted ? null : activeSessionId;
       if (!sid) {
-        const created = await createSession(embedded ? undefined : text.slice(0, 48));
+        const title = Array.from(text.replace(/\p{Cc}/gu, ' ')).slice(0, 48).join('').trim();
+        const created = await createSession(embedded ? undefined : title || undefined);
         sid = created?.session_id ?? null;
       }
       const current = useWorkbenchStore.getState();
-      if (!sid || host !== current.host || host?.().canSubmit === false || !current.connected ||
+      if (!sid || client !== current.client || host !== current.host || host?.().canSubmit === false || !current.connected ||
           current.activeSessionId !== sid || current.sessionMissing || current.activeSession?.lifecycle_state === 'INTERRUPTED') return;
       const res = await client.submitTurn(sid, body);
-      if (host !== useWorkbenchStore.getState().host || sid !== useWorkbenchStore.getState().activeSessionId) return;
+      const after = useWorkbenchStore.getState();
+      if (client !== after.client || host !== after.host || sid !== after.activeSessionId ||
+          (!host && current.streamAbort !== after.streamAbort)) return;
       prepared = undefined;
       host?.().onTurnAccepted?.(res.turn_id);
-      setActiveTurnId(res.turn_id);
-      setPrompt('');
+      setAccepted({
+        sessionId: sid, turnId: res.turn_id, body,
+        submittedAfter: Math.max(current.streamState.lastSequenceNo, current.transcriptThrough),
+        previousTaskId: current.activeSession?.latest_task_id,
+      });
+      if (!retry) setPrompt((draft) => draft === prompt ? '' : draft);
       await refreshActiveSession();
     } catch (err) {
       if (host === useWorkbenchStore.getState().host) reportError(err, 'Failed to submit turn');
@@ -68,11 +130,16 @@ export function TurnComposer({ embedded = false, canSubmit = true } = {}) {
     }
   };
 
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    void submit();
+  };
+
   const handleCancelTurn = async () => {
     if (!client || !activeSessionId || !activeTurnId) return;
     try {
       await client.cancelTurn(activeSessionId, activeTurnId, { reason: 'user cancelled from workbench' });
-      setActiveTurnId(null);
+      setAccepted(null);
       await refreshActiveSession();
     } catch (err) {
       reportError(err, 'Failed to cancel turn');
@@ -83,7 +150,7 @@ export function TurnComposer({ embedded = false, canSubmit = true } = {}) {
     if (!client || !activeSessionId) return;
     try {
       await client.interruptSession(activeSessionId);
-      setActiveTurnId(null);
+      if (embedded) setAccepted(null);
       await refreshActiveSession();
     } catch (err) {
       reportError(err, 'Failed to interrupt session');
@@ -95,6 +162,24 @@ export function TurnComposer({ embedded = false, canSubmit = true } = {}) {
       onSubmit={handleSubmit}
       className="border-t border-slate-200 bg-white px-3 py-2.5"
     >
+      {(failed || interrupted) && (
+        <div role="alert" className="mb-2 flex items-center justify-between gap-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+          <div>
+            {failed && <p>{currentTurn?.message || 'The last turn failed.'}</p>}
+            {interrupted && <p>This session was interrupted. Start a new session to continue.</p>}
+          </div>
+          {retryBody && (
+            <button
+              type="button"
+              disabled={!canSubmit || submitting || waiting}
+              onClick={() => void submit(retryBody)}
+              className="shrink-0 rounded border border-amber-300 bg-white px-2 py-1 font-medium hover:bg-amber-100 disabled:opacity-50"
+            >
+              {interrupted ? 'Retry in new session' : 'Retry'}
+            </button>
+          )}
+        </div>
+      )}
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
         {!embedded && <div className="flex flex-wrap items-center gap-1.5">
           <select
