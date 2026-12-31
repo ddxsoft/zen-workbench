@@ -1,10 +1,35 @@
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities) source(none);
 @source "./**/*.{ts,tsx}";
+@custom-variant dark (&:where([data-zen-theme="dark"], [data-zen-theme="dark"] *));
 
 @theme {
   --animate-pulse: zen-workbench-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
   @keyframes zen-workbench-pulse {
     50% { opacity: 0.5; }
   }
+}
+
+.zen-workbench-root[data-zen-font-size="sm"] {
+  --zen-chat-font-size: 0.75rem;
+}
+.zen-workbench-root[data-zen-font-size="md"] {
+  --zen-chat-font-size: 0.8125rem;
+}
+.zen-workbench-root[data-zen-font-size="lg"] {
+  --zen-chat-font-size: 0.875rem;
+}
+.zen-workbench-root[data-zen-font-size] [data-testid="chat-timeline"] {
+  font-size: var(--zen-chat-font-size);
+}
+.zen-workbench-root[data-zen-density="compact"] [data-testid="chat-timeline"] {
+  row-gap: 0.375rem;
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+}
+.zen-workbench-root[data-zen-theme="dark"] {
+  color-scheme: dark;
+}
+.zen-workbench-root[data-zen-theme="light"] {
+  color-scheme: light;
 }

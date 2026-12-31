@@ -64,7 +64,7 @@ export function ApprovalQueue({ approvals, onceOnly = false, canApprove = true }
   return (
     <div className="space-y-2" data-testid="approval-queue">
       {conflictNotice && (
-        <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900">
+        <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
           {conflictNotice}
         </div>
       )}
@@ -81,54 +81,54 @@ export function ApprovalQueue({ approvals, onceOnly = false, canApprove = true }
           <div
             key={card.approval_request_id}
             data-testid={`approval-card-${card.approval_request_id}`}
-            className="rounded-lg border border-amber-300 bg-amber-50/70 p-3 text-xs text-slate-900"
+            className="rounded-lg border border-amber-300 bg-amber-50/70 p-3 text-xs text-slate-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-slate-100"
           >
             <div className="flex items-start justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5 font-semibold text-amber-950">
-                <ShieldAlert className="h-4 w-4 text-amber-600" />
+              <div className="flex flex-wrap items-center gap-1.5 font-semibold text-amber-950 dark:text-amber-200">
+                <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400" />
                 <span>Approval Required</span>
                 {card.classification && (
-                  <span className="rounded bg-amber-200/80 px-1.5 py-0.5 font-mono text-[10px]">
+                  <span className="rounded bg-amber-200/80 px-1.5 py-0.5 font-mono text-[10px] dark:bg-amber-900/70 dark:text-amber-100">
                     {card.classification}
                   </span>
                 )}
                 {card.mcp_risk_class && (
-                  <span className="rounded bg-rose-100 px-1.5 py-0.5 font-mono text-[10px] text-rose-900">
+                  <span className="rounded bg-rose-100 px-1.5 py-0.5 font-mono text-[10px] text-rose-900 dark:bg-rose-950/70 dark:text-rose-200">
                     {card.mcp_risk_class}
                   </span>
                 )}
               </div>
-              <span className="font-mono text-[10px] text-slate-500">
+              <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
                 {card.approval_request_id}
               </span>
             </div>
 
             {card.requested_action && (
-              <p className="mt-1.5 font-medium text-slate-800">{card.requested_action}</p>
+              <p className="mt-1.5 font-medium text-slate-800 dark:text-slate-100">{card.requested_action}</p>
             )}
             {card.command && (
-              <pre className="mt-1 overflow-x-auto rounded bg-slate-900 px-2 py-1 font-mono text-[11px] text-slate-100">
+              <pre className="mt-1 overflow-x-auto rounded bg-slate-900 px-2 py-1 font-mono text-[11px] text-slate-100 dark:bg-slate-950">
                 {card.command}
               </pre>
             )}
-            <div className="mt-1.5 flex flex-wrap gap-2 text-[11px] text-slate-600">
+            <div className="mt-1.5 flex flex-wrap gap-2 text-[11px] text-slate-600 dark:text-slate-300">
               {card.cwd_relative && <span>cwd: {card.cwd_relative}</span>}
               {card.path && <span>path: {card.path}</span>}
               {card.server_id && <span>mcp: {card.server_id}</span>}
               {card.raw_tool_name && <span>tool: {card.raw_tool_name}</span>}
               {card.mutation_scope && <span>scope: {card.mutation_scope}</span>}
               {card.mcp_network_scope && (
-                <span className="font-mono text-rose-900">origin: {card.mcp_network_scope}</span>
+                <span className="font-mono text-rose-900 dark:text-rose-300">origin: {card.mcp_network_scope}</span>
               )}
             </div>
             {isRemoteMutation && (
-              <p className="mt-1.5 rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] text-rose-900">
+              <p className="mt-1.5 rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] text-rose-900 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200">
                 Remote external mutation: side effects on {card.mcp_network_scope ?? 'remote origin'}{' '}
                 cannot be rolled back locally.
               </p>
             )}
             {isWriteOnlyOnceApproval(card) && (
-              <p className="mt-1.5 text-[11px] text-amber-900">
+              <p className="mt-1.5 text-[11px] text-amber-900 dark:text-amber-300">
                 Write / opaque-shell / MCP mutation approvals are strictly locked to Once-only.
               </p>
             )}
@@ -150,7 +150,7 @@ export function ApprovalQueue({ approvals, onceOnly = false, canApprove = true }
                 type="button"
                 disabled={isBusy}
                 onClick={() => void respond(card, 'deny')}
-                className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-md border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-800 dark:bg-slate-900 dark:text-rose-300 dark:hover:bg-rose-950/60"
               >
                 <X className="h-3 w-3" />
                 <span>Deny</span>

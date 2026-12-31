@@ -24,6 +24,7 @@ import {
   type WorkbenchSseEvent,
   type SubmitTurnRequest,
 } from '@zen-agent/workbench-sdk';
+import { usePreferencesStore } from './preferencesStore.js';
 
 export type BuiltinInspectorTab = 'files' | 'runs' | 'skills' | 'mcp' | 'memory';
 
@@ -107,6 +108,8 @@ export interface WorkbenchStoreState {
 
   inspectorOpen: boolean;
   activeInspectorTab: string;
+  settingsOpen: boolean;
+  activeSettingsSection: string;
   streamAbort: AbortController | null;
 
   initClient: (client: WorkbenchClient, registry?: AgentInstanceRegistry, host?: EmbeddedHost) => void;
@@ -116,6 +119,9 @@ export interface WorkbenchStoreState {
   dismissBannerError: () => void;
   setInspectorOpen: (open: boolean) => void;
   setActiveInspectorTab: (tab: string) => void;
+  openSettings: (sectionId?: string) => void;
+  closeSettings: () => void;
+  setActiveSettingsSection: (sectionId: string) => void;
 
   refreshCore: () => Promise<void>;
   selectSession: (sessionId: string, cursor?: number | 'snapshot') => Promise<void>;
@@ -156,8 +162,10 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
   skillCatalog: [],
   sessionSkills: null,
 
-  inspectorOpen: true,
+  inspectorOpen: usePreferencesStore.getState().preferences.defaultInspectorOpen,
   activeInspectorTab: 'files' satisfies BuiltinInspectorTab,
+  settingsOpen: false,
+  activeSettingsSection: 'appearance',
   streamAbort: null,
 
   initClient(client, registry, host) {
@@ -203,6 +211,21 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
 
   setActiveInspectorTab(tab) {
     set({ activeInspectorTab: tab, inspectorOpen: true });
+  },
+
+  openSettings(sectionId) {
+    set((state) => ({
+      settingsOpen: true,
+      activeSettingsSection: sectionId ?? state.activeSettingsSection,
+    }));
+  },
+
+  closeSettings() {
+    set({ settingsOpen: false });
+  },
+
+  setActiveSettingsSection(sectionId) {
+    set({ activeSettingsSection: sectionId });
   },
 
   stopEventStream() {

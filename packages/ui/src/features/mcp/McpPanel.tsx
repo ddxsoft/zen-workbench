@@ -175,8 +175,8 @@ export function McpPanel() {
         <div
           className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px] ${
             capabilities?.features.mcp_write
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-              : 'border-slate-200 bg-slate-50 text-slate-600'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200'
+              : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400'
           }`}
         >
           <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
@@ -189,8 +189,8 @@ export function McpPanel() {
         <div
           className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px] ${
             capabilities?.features.mcp_remote_write
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-              : 'border-slate-200 bg-slate-50 text-slate-600'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200'
+              : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400'
           }`}
         >
           <Globe className="h-3.5 w-3.5 shrink-0" />
@@ -201,7 +201,7 @@ export function McpPanel() {
         </div>
       </div>
 
-      <p className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[10px] text-slate-600">
+      <p className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[10px] text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400">
         Operator boundary: MCP server configs (<code>.zen-agent/mcp/*.toml</code>) and trust
         policies remain managed via local CLI / filesystem.
       </p>
@@ -211,8 +211,8 @@ export function McpPanel() {
           data-testid="mcp-status-banner"
           className={`rounded-md border px-2.5 py-1.5 text-[11px] ${
             statusBanner.kind === 'warning'
-              ? 'border-amber-300 bg-amber-50 text-amber-900'
-              : 'border-sky-200 bg-sky-50 text-sky-900'
+              ? 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200'
+              : 'border-sky-200 bg-sky-50 text-sky-900 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200'
           }`}
         >
           {statusBanner.text}
@@ -220,7 +220,7 @@ export function McpPanel() {
       )}
 
       {lastCheck && (
-        <div className="rounded border border-slate-200 bg-white px-2.5 py-1.5 text-[10px] text-slate-600">
+        <div className="rounded border border-slate-200 bg-white px-2.5 py-1.5 text-[10px] text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
           Last check ({lastCheck.serverId}): <span className="font-mono">{lastCheck.summary.runtime_state}</span>{' '}
           · reason <span className="font-mono">{lastCheck.summary.reason_code}</span> · active grants:{' '}
           {lastCheck.summary.active_mutation_grant_count}
@@ -228,7 +228,7 @@ export function McpPanel() {
       )}
 
       <section className="space-y-1.5">
-        <h3 className="flex items-center gap-1.5 font-semibold text-slate-700">
+        <h3 className="flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-200">
           <Plug className="h-3.5 w-3.5" />
           <span>MCP Servers ({servers.length})</span>
         </h3>
@@ -244,30 +244,30 @@ export function McpPanel() {
             <div
               key={srv.server_id}
               data-testid={`mcp-server-${srv.server_id}`}
-              className="rounded border border-slate-200 p-2 space-y-1.5"
+              className="rounded border border-slate-200 p-2 space-y-1.5 dark:border-slate-700"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-[11px] font-medium text-slate-900">
+                <span className="font-mono text-[11px] font-medium text-slate-900 dark:text-slate-100">
                   {srv.display_name || srv.server_id}
                 </span>
-                <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px]">
+                <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] dark:bg-slate-800 dark:text-slate-300">
                   {srv.runtime_state}
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                <span className="rounded bg-slate-100 px-1.5 py-0.5">{srv.transport}</span>
+                <span className="rounded bg-slate-100 px-1.5 py-0.5 dark:bg-slate-800 dark:text-slate-300">{srv.transport}</span>
                 {srv.mutation_risk_class && (
-                  <span className="rounded bg-purple-100 px-1.5 py-0.5 font-mono text-purple-900">
+                  <span className="rounded bg-purple-100 px-1.5 py-0.5 font-mono text-purple-900 dark:bg-purple-950/60 dark:text-purple-200">
                     {srv.mutation_risk_class}
                   </span>
                 )}
                 {srv.grant_status && (
-                  <span className="rounded bg-sky-100 px-1.5 py-0.5 text-sky-900">
+                  <span className="rounded bg-sky-100 px-1.5 py-0.5 text-sky-900 dark:bg-sky-950/60 dark:text-sky-200">
                     grant:{srv.grant_status} ({srv.active_mutation_grant_count ?? 0})
                   </span>
                 )}
                 {srv.descriptor_hint_conflicts.length > 0 && (
-                  <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-amber-900">
+                  <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
                     <AlertTriangle className="h-3 w-3" />
                     <span>
                       {srv.descriptor_hint_conflicts.length} conflict(s):{' '}
@@ -277,13 +277,13 @@ export function McpPanel() {
                 )}
               </div>
               {scopeTarget && (
-                <p className="font-mono text-[10px] text-slate-500">scope: {scopeTarget}</p>
+                <p className="font-mono text-[10px] text-slate-500 dark:text-slate-400">scope: {scopeTarget}</p>
               )}
               <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                 <button
                   type="button"
                   onClick={() => void loadGrants(srv.server_id)}
-                  className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] hover:bg-slate-50"
+                  className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                 >
                   Inspect Grants
                 </button>
@@ -292,7 +292,7 @@ export function McpPanel() {
                     type="button"
                     disabled={isChecking}
                     onClick={() => void handleCheckServer(srv.server_id)}
-                    className="inline-flex items-center gap-1 rounded border border-sky-300 bg-sky-50 px-2 py-0.5 text-[10px] font-medium text-sky-900 hover:bg-sky-100 disabled:opacity-50"
+                    className="inline-flex items-center gap-1 rounded border border-sky-300 bg-sky-50 px-2 py-0.5 text-[10px] font-medium text-sky-900 hover:bg-sky-100 disabled:opacity-50 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200"
                   >
                     <RefreshCw className="h-3 w-3" />
                     <span>{isChecking ? 'Checking...' : 'Check / Refresh'}</span>
@@ -303,7 +303,7 @@ export function McpPanel() {
                     type="button"
                     disabled={isRevokingAll}
                     onClick={() => setConfirmRevokeAllId(srv.server_id)}
-                    className="inline-flex items-center gap-1 rounded border border-rose-300 bg-white px-2 py-0.5 text-[10px] text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                    className="inline-flex items-center gap-1 rounded border border-rose-300 bg-white px-2 py-0.5 text-[10px] text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-800 dark:bg-slate-900 dark:text-rose-300"
                   >
                     <Trash2 className="h-3 w-3" />
                     <span>Revoke All Grants</span>
@@ -311,7 +311,7 @@ export function McpPanel() {
                 )}
               </div>
               {controlsEnabled && confirmRevokeAllId === srv.server_id && (
-                <div className="flex flex-wrap items-center gap-1.5 rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[10px] text-rose-900">
+                <div className="flex flex-wrap items-center gap-1.5 rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[10px] text-rose-900 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200">
                   <span>Revoke all persisted mutation grants for {srv.server_id}?</span>
                   <button
                     type="button"
@@ -324,7 +324,7 @@ export function McpPanel() {
                   <button
                     type="button"
                     onClick={() => setConfirmRevokeAllId(null)}
-                    className="rounded border border-slate-300 bg-white px-2 py-0.5 text-slate-700 hover:bg-slate-50"
+                    className="rounded border border-slate-300 bg-white px-2 py-0.5 text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
                   >
                     Cancel
                   </button>
@@ -337,7 +337,7 @@ export function McpPanel() {
 
       {selectedServerId && (
         <section className="space-y-1.5">
-          <h3 className="font-semibold text-slate-700">
+          <h3 className="font-semibold text-slate-700 dark:text-slate-200">
             Grants for <span className="font-mono">{selectedServerId}</span> ({grants.length})
           </h3>
           {loadingGrants && (
@@ -352,7 +352,7 @@ export function McpPanel() {
             return (
               <div
                 key={`${g.normalized_tool_name}-${idx}`}
-                className="rounded border border-slate-200 bg-slate-50 p-2 space-y-1"
+                className="rounded border border-slate-200 bg-slate-50 p-2 space-y-1 dark:border-slate-700 dark:bg-slate-900"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-[11px] font-medium">
@@ -362,8 +362,8 @@ export function McpPanel() {
                     <span
                       className={`rounded px-1.5 py-0.5 text-[10px] ${
                         g.is_active
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-slate-200 text-slate-600'
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
                       }`}
                     >
                       {g.is_active ? 'active' : 'inactive'}
@@ -375,14 +375,14 @@ export function McpPanel() {
                         onClick={() =>
                           void handleRevokeToolGrant(selectedServerId, g.normalized_tool_name)
                         }
-                        className="rounded border border-rose-300 bg-white px-1.5 py-0.5 text-[10px] text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                        className="rounded border border-rose-300 bg-white px-1.5 py-0.5 text-[10px] text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:border-rose-800 dark:bg-slate-900 dark:text-rose-300"
                       >
                         Revoke
                       </button>
                     )}
                   </div>
                 </div>
-                <p className="font-mono text-[10px] text-slate-500">
+                <p className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
                   risk: {g.risk_class}
                   {g.workspace_scope ? ` · workspace: ${g.workspace_scope}` : ''}
                   {g.network_scope && g.network_scope !== 'none'

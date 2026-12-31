@@ -6,7 +6,13 @@ import {
   TauriIpcTransport,
   WorkbenchClient,
 } from '@zen-agent/workbench-sdk';
-import { useWorkbenchStore, ZenWorkbenchApp } from '@zen-agent/workbench-ui';
+import {
+  applyDocumentPreferences,
+  subscribeSystemTheme,
+  usePreferencesStore,
+  useWorkbenchStore,
+  ZenWorkbenchApp,
+} from '@zen-agent/workbench-ui';
 import {
   buildInstanceRegistry,
   normalizeDesktopError,
@@ -419,6 +425,15 @@ export function DesktopApp({ bridge }: { bridge: DesktopHostBridge }) {
   const [listenerIssue, setListenerIssue] = useState<ListenerIssue | null>(null);
   const session = useMemo(() => createSession(bridge, setView), [bridge]);
   const connected = useWorkbenchStore((s) => s.connected);
+  const preferences = usePreferencesStore((s) => s.preferences);
+  const resolvedTheme = usePreferencesStore((s) => s.resolvedTheme);
+  const syncSystemTheme = usePreferencesStore((s) => s.syncSystemTheme);
+
+  useEffect(() => {
+    applyDocumentPreferences(preferences, resolvedTheme);
+  }, [preferences, resolvedTheme]);
+
+  useEffect(() => subscribeSystemTheme(syncSystemTheme), [syncSystemTheme]);
 
   useEffect(() => session.start(setListenerIssue), [session]);
   useEffect(() => {
@@ -432,7 +447,7 @@ export function DesktopApp({ bridge }: { bridge: DesktopHostBridge }) {
       <>
         <ReadyWorkbench key={view.epoch} view={view} session={session} />
         {listenerIssue && (
-          <div role="alert" className="fixed top-14 right-4 z-40 max-w-sm rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 shadow-sm">
+          <div role="alert" className="fixed top-14 right-4 z-40 max-w-sm rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 shadow-sm dark:border-amber-800 dark:bg-amber-950/90 dark:text-amber-100">
             <p className="[overflow-wrap:anywhere]">{listenerIssue.message}</p>
             <button type="button" className="mt-2 font-medium underline" onClick={listenerIssue.retry}>
               Retry desktop events

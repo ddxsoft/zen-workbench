@@ -1,6 +1,7 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { OctagonX, Send, Square } from 'lucide-react';
 import type { SubmitTurnRequest, TranscriptItem } from '@zen-agent/workbench-sdk';
+import { usePreferencesStore } from '../../store/preferencesStore.js';
 import { useWorkbenchStore } from '../../store/workbenchStore.js';
 
 interface AcceptedTurn {
@@ -50,6 +51,7 @@ export function TurnComposer({ embedded = false, canSubmit = true } = {}) {
   const createSession = useWorkbenchStore((s) => s.createSession);
   const refreshActiveSession = useWorkbenchStore((s) => s.refreshActiveSession);
   const reportError = useWorkbenchStore((s) => s.reportError);
+  const submitShortcut = usePreferencesStore((s) => s.preferences.submitShortcut);
 
   const [prompt, setPrompt] = useState('');
   const [subagentPreset, setSubagentPreset] = useState<'' | 'readonly' | 'web_research'>('');
@@ -135,6 +137,19 @@ export function TurnComposer({ embedded = false, canSubmit = true } = {}) {
     void submit();
   };
 
+  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229 || e.key !== 'Enter') return;
+    if (submitShortcut === 'enter') {
+      if (!e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        void submit();
+      }
+    } else if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      void submit();
+    }
+  };
+
   const handleCancelTurn = async () => {
     if (!client || !activeSessionId || !activeTurnId) return;
     try {
@@ -160,10 +175,10 @@ export function TurnComposer({ embedded = false, canSubmit = true } = {}) {
   return (
     <form
       onSubmit={handleSubmit}
-      className="border-t border-slate-200 bg-white px-3 py-2.5"
+      className="border-t border-slate-200 bg-white px-3 py-2.5 dark:border-slate-800 dark:bg-slate-900"
     >
       {(failed || interrupted) && (
-        <div role="alert" className="mb-2 flex items-center justify-between gap-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+        <div role="alert" className="mb-2 flex items-center justify-between gap-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
           <div>
             {failed && <p>{currentTurn?.message || 'The last turn failed.'}</p>}
             {interrupted && <p>This session was interrupted. Start a new session to continue.</p>}
@@ -173,7 +188,7 @@ export function TurnComposer({ embedded = false, canSubmit = true } = {}) {
               type="button"
               disabled={!canSubmit || submitting || waiting}
               onClick={() => void submit(retryBody)}
-              className="shrink-0 rounded border border-amber-300 bg-white px-2 py-1 font-medium hover:bg-amber-100 disabled:opacity-50"
+              className="shrink-0 rounded border border-amber-300 bg-white px-2 py-1 font-medium hover:bg-amber-100 disabled:opacity-50 dark:border-amber-700 dark:bg-slate-900 dark:hover:bg-amber-900/50"
             >
               {interrupted ? 'Retry in new session' : 'Retry'}
             </button>
@@ -188,7 +203,7 @@ export function TurnComposer({ embedded = false, canSubmit = true } = {}) {
             onChange={(e) =>
               setSubagentPreset(e.target.value as '' | 'readonly' | 'web_research')
             }
-            className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] focus:border-slate-500 focus:outline-none"
+            className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] focus:border-slate-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
           >
             <option value="">Subagent: none</option>
             <option value="readonly">Subagent: readonly</option>
@@ -199,7 +214,7 @@ export function TurnComposer({ embedded = false, canSubmit = true } = {}) {
               aria-label="Turn Skill"
               value={selectedSkill}
               onChange={(e) => setSelectedSkill(e.target.value)}
-              className="max-w-40 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] focus:border-slate-500 focus:outline-none"
+              className="max-w-40 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] focus:border-slate-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
             >
               <option value="">Skill: auto</option>
               {skillCatalog.map((s) => (
@@ -215,7 +230,7 @@ export function TurnComposer({ embedded = false, canSubmit = true } = {}) {
             <button
               type="button"
               onClick={() => void handleCancelTurn()}
-              className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-900 hover:bg-amber-100"
+              className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200 dark:hover:bg-amber-900/60"
             >
               <Square className="h-3 w-3" />
               <span>Cancel Turn</span>
@@ -225,7 +240,7 @@ export function TurnComposer({ embedded = false, canSubmit = true } = {}) {
             <button
               type="button"
               onClick={() => void handleInterrupt()}
-              className="inline-flex items-center gap-1 rounded border border-rose-300 bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-800 hover:bg-rose-100"
+              className="inline-flex items-center gap-1 rounded border border-rose-300 bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-800 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200 dark:hover:bg-rose-900/60"
             >
               <OctagonX className="h-3 w-3" />
               <span>Interrupt</span>
@@ -240,13 +255,14 @@ export function TurnComposer({ embedded = false, canSubmit = true } = {}) {
           rows={2}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
+          onKeyDown={handleKeyDown}
           placeholder="Send a message to zen-personal..."
-          className="min-w-0 flex-1 resize-none rounded-md border border-slate-300 px-3 py-2 text-xs focus:border-slate-900 focus:outline-none"
+          className="min-w-0 flex-1 resize-none rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-slate-400"
         />
         <button
           type="submit"
           disabled={readOnly || waiting || submitting || !prompt.trim()}
-          className="inline-flex items-center gap-1.5 self-end rounded-md bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 self-end rounded-md bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
         >
           <Send className="h-3.5 w-3.5" />
           <span>Send</span>

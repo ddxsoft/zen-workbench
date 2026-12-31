@@ -45,7 +45,7 @@ export function SafeMarkdown({ content, className }: SafeMarkdownProps) {
                 href={safeHref}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-sky-600 underline hover:text-sky-700"
+                className="text-sky-600 underline hover:text-sky-700 dark:text-sky-400 dark:hover:text-sky-300"
               >
                 {children}
               </a>
@@ -53,7 +53,7 @@ export function SafeMarkdown({ content, className }: SafeMarkdownProps) {
           },
           pre({ children }) {
             return (
-              <pre className="my-2 overflow-x-auto rounded-md bg-slate-900 p-3 text-xs text-slate-100">
+              <pre className="my-2 overflow-x-auto rounded-md bg-slate-900 p-3 text-xs text-slate-100 dark:bg-slate-950">
                 {children}
               </pre>
             );
@@ -64,7 +64,7 @@ export function SafeMarkdown({ content, className }: SafeMarkdownProps) {
                 className={
                   codeClass
                     ? codeClass
-                    : 'rounded bg-slate-100 px-1 py-0.5 font-mono text-xs text-slate-800'
+                    : 'rounded bg-slate-100 px-1 py-0.5 font-mono text-xs text-slate-800 dark:bg-slate-800 dark:text-slate-100'
                 }
               >
                 {children}

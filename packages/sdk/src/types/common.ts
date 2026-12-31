@@ -23,6 +23,11 @@ export interface WorkbenchFeatureFlags {
   provider_control: boolean;
   workspace_files: boolean;
   memories: boolean;
+  provider_config_write?: boolean;
+  web_search_config?: boolean;
+  zenkb_config?: boolean;
+  skills_config_write?: boolean;
+  mcp_config_write?: boolean;
 }
 
 export interface CapabilitiesResponse {

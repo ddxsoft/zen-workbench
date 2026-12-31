@@ -61,7 +61,7 @@ export function RunsAndArtifactsPanel() {
   return (
     <div data-testid="runs-artifacts-panel" className="space-y-3 p-3 text-xs">
       {!embedded && <section className="space-y-1.5">
-        <h3 className="flex items-center gap-1.5 font-semibold text-slate-700">
+        <h3 className="flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-200">
           <Terminal className="h-3.5 w-3.5" />
           <span>Async Shell Runs ({activeShells.length} active)</span>
         </h3>
@@ -71,22 +71,22 @@ export function RunsAndArtifactsPanel() {
         {[...activeShells, ...completedShells].map((sh) => {
           const wakeup = wakeupByHandle[sh.handle_id];
           return (
-            <div key={sh.handle_id} className="rounded border border-slate-200 p-2 space-y-1">
+            <div key={sh.handle_id} className="rounded border border-slate-200 p-2 space-y-1 dark:border-slate-700">
               <div className="flex items-center justify-between gap-2">
-                <span className="truncate font-mono text-[11px] font-medium text-slate-800">
+                <span className="truncate font-mono text-[11px] font-medium text-slate-800 dark:text-slate-100">
                   {sh.command_preview}
                 </span>
-                <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px]">
+                <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] dark:bg-slate-800 dark:text-slate-300">
                   {sh.status}
                 </span>
               </div>
-              <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500">
+              <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500 dark:text-slate-400">
                 <span>{sh.elapsed_ms}ms</span>
                 {sh.exit_code !== null && sh.exit_code !== undefined && (
                   <span>exit={sh.exit_code}</span>
                 )}
                 {wakeup && (
-                  <span className="rounded bg-sky-100 px-1 text-sky-800">wakeup:{wakeup}</span>
+                  <span className="rounded bg-sky-100 px-1 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300">wakeup:{wakeup}</span>
                 )}
               </div>
               <div className="flex flex-wrap gap-1.5 pt-0.5">
@@ -95,7 +95,7 @@ export function RunsAndArtifactsPanel() {
                     type="button"
                     disabled={busyId === sh.handle_id}
                     onClick={() => void cancelShell(sh.handle_id)}
-                    className="inline-flex items-center gap-1 rounded border border-rose-300 bg-rose-50 px-2 py-0.5 text-[10px] font-medium text-rose-700 hover:bg-rose-100"
+                    className="inline-flex items-center gap-1 rounded border border-rose-300 bg-rose-50 px-2 py-0.5 text-[10px] font-medium text-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200"
                   >
                     <XCircle className="h-3 w-3" />
                     <span>Cancel Shell</span>
@@ -105,7 +105,7 @@ export function RunsAndArtifactsPanel() {
                   <button
                     type="button"
                     onClick={() => void openArtifact(sh.artifact_id!, 'stdout', 0)}
-                    className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] text-slate-700 hover:bg-slate-50"
+                    className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                   >
                     <FileOutput className="h-3 w-3" />
                     <span>View Artifact</span>
@@ -118,7 +118,7 @@ export function RunsAndArtifactsPanel() {
       </section>}
 
       <section className="space-y-1.5">
-        <h3 className="font-semibold text-slate-700">
+        <h3 className="font-semibold text-slate-700 dark:text-slate-200">
           Managed Program Runs ({programRuns.length})
         </h3>
         {programRuns.length === 0 && (
@@ -128,16 +128,16 @@ export function RunsAndArtifactsPanel() {
           const directive = stopByRun[run.run_id];
           const wakeup = wakeupByHandle[run.run_id];
           return (
-            <div key={run.run_id} className="rounded border border-slate-200 p-2 space-y-1">
+            <div key={run.run_id} className="rounded border border-slate-200 p-2 space-y-1 dark:border-slate-700">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-[11px] font-medium text-slate-800">
+                <span className="font-mono text-[11px] font-medium text-slate-800 dark:text-slate-100">
                   {run.program_id} {run.subcommand}
                 </span>
-                <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px]">
+                <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] dark:bg-slate-800 dark:text-slate-300">
                   {run.state}
                 </span>
               </div>
-              <div className="flex flex-wrap gap-2 text-[10px] text-slate-500">
+              <div className="flex flex-wrap gap-2 text-[10px] text-slate-500 dark:text-slate-400">
                 {run.outcome && <span>outcome={run.outcome}</span>}
                 {run.exit_code !== null && run.exit_code !== undefined && (
                   <span>exit={run.exit_code}</span>
@@ -146,14 +146,14 @@ export function RunsAndArtifactsPanel() {
                   <span>{run.elapsed_ms}ms</span>
                 )}
                 {run.recovery_of && (
-                  <span className="font-mono text-amber-800">recovery_of:{run.recovery_of}</span>
+                  <span className="font-mono text-amber-800 dark:text-amber-300">recovery_of:{run.recovery_of}</span>
                 )}
                 {wakeup && (
-                  <span className="rounded bg-sky-100 px-1 text-sky-800">wakeup:{wakeup}</span>
+                  <span className="rounded bg-sky-100 px-1 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300">wakeup:{wakeup}</span>
                 )}
               </div>
               {directive && (
-                <div className="rounded bg-rose-50 px-2 py-1 text-[10px] text-rose-900">
+                <div className="rounded bg-rose-50 px-2 py-1 text-[10px] text-rose-900 dark:bg-rose-950/60 dark:text-rose-200">
                   stop_directive: <span className="font-mono font-semibold">{directive.category}</span> —{' '}
                   {directive.reason}
                 </div>
@@ -176,15 +176,15 @@ export function RunsAndArtifactsPanel() {
                 onClick={() => void openArtifact(artifact.artifact_id, st, 0)}
                 className={`rounded px-2 py-0.5 text-[10px] font-medium ${
                   artifactStream === st
-                    ? 'bg-slate-900 text-white'
-                    : 'border border-slate-300 bg-white text-slate-700'
+                    ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                    : 'border border-slate-300 bg-white text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200'
                 }`}
               >
                 {st}
               </button>
             ))}
           </div>
-          <pre className="max-h-52 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-slate-900">
+          <pre className="max-h-52 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-slate-900 dark:text-slate-100">
             {artifact.content}
           </pre>
           {!artifact.eof && (
@@ -193,7 +193,7 @@ export function RunsAndArtifactsPanel() {
               onClick={() =>
                 void openArtifact(artifact.artifact_id, artifactStream, artifact.next_offset_bytes)
               }
-              className="mt-1.5 rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] hover:bg-slate-50"
+              className="mt-1.5 rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:hover:bg-slate-700"
             >
               Next page ({artifact.next_offset_bytes} / {artifact.total_bytes} bytes)
             </button>

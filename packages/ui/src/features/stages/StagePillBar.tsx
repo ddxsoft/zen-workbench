@@ -49,9 +49,9 @@ export function StagePillBar() {
   return (
     <div
       data-testid="stage-pill-bar"
-      className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 bg-white px-3 py-1.5 text-xs"
+      className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900"
     >
-      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500">
+      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
         <Layers className="h-3.5 w-3.5" />
         <span>Stage:</span>
       </span>
@@ -65,8 +65,8 @@ export function StagePillBar() {
             onClick={() => void selectStage(isActive ? null : stage)}
             className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
               isActive
-                ? 'bg-slate-900 text-white'
-                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
             }`}
           >
             {stage}

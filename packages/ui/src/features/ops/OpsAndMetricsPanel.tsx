@@ -103,23 +103,23 @@ export function OpsAndMetricsPanel({ defaultExternalScope }: OpsAndMetricsPanelP
     <div data-testid="ops-metrics-panel" className="space-y-4 p-3 text-xs">
       <MemoryPanel defaultExternalScope={defaultExternalScope} />
 
-      <section className="space-y-2 border-t border-slate-200 pt-3">
-        <h3 className="flex items-center gap-1.5 font-semibold text-slate-700">
+      <section className="space-y-2 border-t border-slate-200 pt-3 dark:border-slate-700">
+        <h3 className="flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-200">
           <BarChart3 className="h-3.5 w-3.5" />
           <span>Telemetry (zen.ops.metrics/v1)</span>
         </h3>
         {metrics ? (
-          <div data-testid="ops-metrics-dashboard" className="space-y-2 rounded border border-slate-200 bg-slate-50 p-2.5">
+          <div data-testid="ops-metrics-dashboard" className="space-y-2 rounded border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-700 dark:bg-slate-900/70">
             <div className="grid grid-cols-2 gap-2 text-[11px]">
-              <div className="rounded bg-white p-2 border border-slate-200">
-                <div className="text-[10px] text-slate-500">Approval Wait p50 / max</div>
-                <div className="font-mono font-semibold text-slate-900">
+              <div className="rounded bg-white p-2 border border-slate-200 dark:border-slate-700 dark:bg-slate-900">
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">Approval Wait p50 / max</div>
+                <div className="font-mono font-semibold text-slate-900 dark:text-slate-100">
                   {String(approvalWaitP50)}ms / {String(approvalWaitMax)}ms
                 </div>
               </div>
-              <div className="rounded bg-white p-2 border border-slate-200">
-                <div className="text-[10px] text-slate-500">Autonomy Duration</div>
-                <div className="font-mono font-semibold text-slate-900">
+              <div className="rounded bg-white p-2 border border-slate-200 dark:border-slate-700 dark:bg-slate-900">
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">Autonomy Duration</div>
+                <div className="font-mono font-semibold text-slate-900 dark:text-slate-100">
                   {String(autonomyMs)}ms
                 </div>
               </div>
@@ -127,7 +127,7 @@ export function OpsAndMetricsPanel({ defaultExternalScope }: OpsAndMetricsPanelP
 
             {tokensByModel.length > 0 && (
               <div className="space-y-1">
-                <div className="text-[10px] font-medium text-slate-600">Token Usage by Model</div>
+                <div className="text-[10px] font-medium text-slate-600 dark:text-slate-300">Token Usage by Model</div>
                 {tokensByModel.map((row, idx) => {
                   const total = typeof row.total_tokens === 'number' ? row.total_tokens : 0;
                   const pct = Math.max(4, Math.round((total / maxTokens) * 100));
@@ -137,8 +137,8 @@ export function OpsAndMetricsPanel({ defaultExternalScope }: OpsAndMetricsPanelP
                         <span>{row.model ?? 'unknown'}</span>
                         <span>{total.toLocaleString()}</span>
                       </div>
-                      <div className="h-1.5 w-full overflow-hidden rounded bg-slate-200">
-                        <div className="h-full bg-slate-900" style={{ width: `${pct}%` }} />
+                      <div className="h-1.5 w-full overflow-hidden rounded bg-slate-200 dark:bg-slate-700">
+                        <div className="h-full bg-slate-900 dark:bg-slate-100" style={{ width: `${pct}%` }} />
                       </div>
                     </div>
                   );
@@ -147,9 +147,9 @@ export function OpsAndMetricsPanel({ defaultExternalScope }: OpsAndMetricsPanelP
             )}
 
             {managedPrograms && (
-              <div className="rounded border border-slate-200 bg-white p-2 text-[10px]">
-                <div className="font-medium text-slate-600">Managed Programs</div>
-                <div className="mt-0.5 flex flex-wrap gap-2 font-mono text-slate-800">
+              <div className="rounded border border-slate-200 bg-white p-2 text-[10px] dark:border-slate-700 dark:bg-slate-900">
+                <div className="font-medium text-slate-600 dark:text-slate-300">Managed Programs</div>
+                <div className="mt-0.5 flex flex-wrap gap-2 font-mono text-slate-800 dark:text-slate-200">
                   <span>runs:{String(managedPrograms.runs_total ?? 0)}</span>
                   <span>recovered:{String(managedPrograms.recovered ?? 0)}</span>
                   <span>unknown:{String(managedPrograms.outcome_unknown ?? 0)}</span>
@@ -158,11 +158,11 @@ export function OpsAndMetricsPanel({ defaultExternalScope }: OpsAndMetricsPanelP
             )}
 
             {pauseReasonsObj.length > 0 && (
-              <div className="rounded border border-slate-200 bg-white p-2 text-[10px]">
-                <div className="font-medium text-slate-600">Pause Reasons</div>
-                <div className="mt-0.5 flex flex-wrap gap-1.5 font-mono text-slate-800">
+              <div className="rounded border border-slate-200 bg-white p-2 text-[10px] dark:border-slate-700 dark:bg-slate-900">
+                <div className="font-medium text-slate-600 dark:text-slate-300">Pause Reasons</div>
+                <div className="mt-0.5 flex flex-wrap gap-1.5 font-mono text-slate-800 dark:text-slate-200">
                   {pauseReasonsObj.map(([reason, count]) => (
-                    <span key={reason} className="rounded bg-slate-100 px-1.5 py-0.5">
+                    <span key={reason} className="rounded bg-slate-100 px-1.5 py-0.5 dark:bg-slate-800">
                       {reason}: {String(count)}
                     </span>
                   ))}
@@ -171,12 +171,12 @@ export function OpsAndMetricsPanel({ defaultExternalScope }: OpsAndMetricsPanelP
             )}
 
             {bySkillVersion.length > 0 && (
-              <div className="rounded border border-slate-200 bg-white p-2 text-[10px] space-y-1">
-                <div className="font-medium text-slate-600">Skill Version Attribution</div>
+              <div className="rounded border border-slate-200 bg-white p-2 text-[10px] space-y-1 dark:border-slate-700 dark:bg-slate-900">
+                <div className="font-medium text-slate-600 dark:text-slate-300">Skill Version Attribution</div>
                 {bySkillVersion.map((row, idx) => (
                   <div
                     key={`${row.skill_name ?? 'skill'}-${idx}`}
-                    className="flex items-center justify-between font-mono text-slate-800"
+                    className="flex items-center justify-between font-mono text-slate-800 dark:text-slate-200"
                   >
                     <span className="truncate">
                       {row.skill_name ?? 'unknown'}
@@ -193,8 +193,8 @@ export function OpsAndMetricsPanel({ defaultExternalScope }: OpsAndMetricsPanelP
         )}
       </section>
 
-      <section className="space-y-1.5 border-t border-slate-200 pt-3">
-        <h3 className="flex items-center gap-1.5 font-semibold text-slate-700">
+      <section className="space-y-1.5 border-t border-slate-200 pt-3 dark:border-slate-700">
+        <h3 className="flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-200">
           <Shield className="h-3.5 w-3.5" />
           <span>Remembered Approvals ({remembered.length})</span>
         </h3>
@@ -204,16 +204,16 @@ export function OpsAndMetricsPanel({ defaultExternalScope }: OpsAndMetricsPanelP
         {remembered.map((item) => (
           <div
             key={item.remembered_approval_id}
-            className="flex items-center justify-between gap-2 rounded border border-slate-200 p-2"
+            className="flex items-center justify-between gap-2 rounded border border-slate-200 p-2 dark:border-slate-700"
           >
             <div className="min-w-0">
               <p className="truncate font-mono text-[11px]">{item.pattern_key}</p>
-              <p className="text-[10px] text-slate-500">{item.decision}</p>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400">{item.decision}</p>
             </div>
             <button
               type="button"
               onClick={() => void handleRevoke(item.remembered_approval_id)}
-              className="inline-flex items-center gap-1 rounded border border-rose-300 px-2 py-0.5 text-[10px] text-rose-700 hover:bg-rose-50"
+              className="inline-flex items-center gap-1 rounded border border-rose-300 px-2 py-0.5 text-[10px] text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950/60"
             >
               <Trash2 className="h-3 w-3" />
               <span>Revoke</span>
@@ -223,9 +223,9 @@ export function OpsAndMetricsPanel({ defaultExternalScope }: OpsAndMetricsPanelP
       </section>
 
       {execpolicy && (
-        <section className="space-y-1 border-t border-slate-200 pt-3">
-          <h3 className="font-semibold text-slate-700">Read-Only Shell ExecPolicy</h3>
-          <p className="font-mono text-[10px] text-slate-500">
+        <section className="space-y-1 border-t border-slate-200 pt-3 dark:border-slate-700">
+          <h3 className="font-semibold text-slate-700 dark:text-slate-200">Read-Only Shell ExecPolicy</h3>
+          <p className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
             digest: {String(execpolicy.execpolicy_digest ?? 'n/a')}
           </p>
         </section>

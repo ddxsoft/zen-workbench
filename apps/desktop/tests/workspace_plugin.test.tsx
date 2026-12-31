@@ -90,4 +90,44 @@ describe('native workspace header', () => {
     fireEvent.pointerDown(document.body);
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
   });
+
+  it('provides a Desktop & Workspace settings section wired to host actions', async () => {
+    const workspace: WorkspaceReadyPayload = {
+      instance_id: 'ws_alpha',
+      workspace_id: 'alpha',
+      label: 'Alpha',
+      path: '/work/alpha',
+      mode: 'managed',
+      recent_workspaces: [
+        { instance_id: 'ws_alpha', label: 'Alpha', path: '/work/alpha', last_opened_at: '2026-12-30', mode: 'managed' },
+        { instance_id: 'ws_beta', label: 'Beta', path: '/work/beta', last_opened_at: '2026-12-29', mode: 'stopped' },
+      ],
+      sidecar_summary: { managed_count: 1, external_count: 0, max_managed: 2 },
+    };
+    const onOpenFolder = vi.fn();
+    const onRestartWorkspace = vi.fn();
+    const onRemoveRecent = vi.fn(async (_id: string) => {});
+    const close = vi.fn();
+    const plugin = createDesktopWorkspacePlugin({
+      workspace,
+      onOpenFolder,
+      onRestartWorkspace,
+      onRemoveRecent,
+    });
+    const section = plugin.settingsSections?.find((s) => s.id === 'desktop-workspace');
+    expect(section).toBeDefined();
+    render(<>{section!.render({ close })}</>);
+
+    expect(screen.getByTestId('settings-section-desktop-workspace')).toHaveTextContent('/work/alpha');
+    fireEvent.click(screen.getByRole('button', { name: 'Open Workspace Folder' }));
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(onOpenFolder).toHaveBeenCalledOnce();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Restart Engine' }));
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(onRestartWorkspace).toHaveBeenCalledOnce();
+
+    fireEvent.click(screen.getByRole('button', { name: /Remove Beta/ }));
+    await waitFor(() => expect(onRemoveRecent).toHaveBeenCalledWith('ws_beta'));
+  });
 });

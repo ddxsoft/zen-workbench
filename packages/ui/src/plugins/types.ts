@@ -19,11 +19,23 @@ export interface WorkbenchHostContextChip {
   value?: string;
 }
 
+export type WorkbenchPluginSettingsGroup = 'general' | 'capabilities' | 'system';
+
+export interface WorkbenchPluginSettingsSection {
+  id: string;
+  label: string;
+  description?: string;
+  group?: WorkbenchPluginSettingsGroup;
+  icon?: ReactNode;
+  render: (ctx: { close: () => void }) => ReactNode;
+}
+
 export interface WorkbenchHostPlugin {
   id: string;
   label: string;
   navItems?: WorkbenchPluginNavItem[];
   inspectorTabs?: WorkbenchPluginInspectorTab[];
+  settingsSections?: WorkbenchPluginSettingsSection[];
   headerActions?: () => ReactNode;
   messageFooterSlots?: (ctx: { turnId?: string | null; role?: string }) => ReactNode;
   externalScope?: string;

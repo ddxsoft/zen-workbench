@@ -4,8 +4,22 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Zen Workbench</title>
+    <script>
+      (function () {
+        try {
+          var raw = window.localStorage && window.localStorage.getItem('zen-workbench:preferences:v1');
+          var prefs = raw ? JSON.parse(raw) : null;
+          var theme = prefs && (prefs.theme === 'dark' || prefs.theme === 'light' || prefs.theme === 'system') ? prefs.theme : 'system';
+          var dark = theme === 'dark' || (theme === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var root = document.documentElement;
+          root.dataset.zenTheme = dark ? 'dark' : 'light';
+          if (prefs && (prefs.density === 'compact' || prefs.density === 'comfortable')) root.dataset.zenDensity = prefs.density;
+          if (prefs && (prefs.fontSize === 'sm' || prefs.fontSize === 'md' || prefs.fontSize === 'lg')) root.dataset.zenFontSize = prefs.fontSize;
+        } catch (_e) {}
+      })();
+    </script>
   </head>
-  <body class="bg-slate-50 text-slate-900 antialiased">
+  <body class="bg-slate-50 text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

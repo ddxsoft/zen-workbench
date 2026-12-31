@@ -83,19 +83,19 @@ export function DesktopErrorView({
   return (
     <main
       data-testid="desktop-error-view"
-      className="grid min-h-screen place-items-center bg-slate-50 p-5 text-slate-900"
+      className="grid min-h-screen place-items-center bg-slate-50 p-5 text-slate-900 dark:bg-slate-950 dark:text-slate-100"
     >
       <section
         aria-labelledby="desktop-error-title"
-        className="w-full min-w-0 max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+        className="w-full min-w-0 max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-6 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-6 py-4 dark:border-slate-800">
           <div className="flex items-center gap-2 text-sm font-semibold">
             <img alt="" src={mark} className="size-6" />
             Zen Workbench
           </div>
           <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${
-            blocked ? 'bg-amber-50 text-amber-900' : 'bg-teal-50 text-teal-900'
+            blocked ? 'bg-amber-50 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200' : 'bg-teal-50 text-teal-900 dark:bg-teal-950/60 dark:text-teal-200'
           }`}>
             {blocked ? <ShieldAlert className="size-3.5" /> : <Unplug className="size-3.5" />}
             {blocked ? 'Fail-Closed Policy' : 'Engine Recovery'}
@@ -104,22 +104,22 @@ export function DesktopErrorView({
 
         <div className="p-6">
           {workspace && (
-            <div className="mb-3 flex items-center gap-2 text-xs text-slate-600" title={workspace.path}>
+            <div className="mb-3 flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400" title={workspace.path}>
               <Folder className="size-4 shrink-0" aria-hidden="true" />
-              <span className="max-w-1/2 truncate font-medium text-slate-800">{workspace.label}</span>
+              <span className="max-w-1/2 truncate font-medium text-slate-800 dark:text-slate-200">{workspace.label}</span>
               <span className="truncate font-mono">{workspace.path}</span>
             </div>
           )}
           <div role="alert">
             <h1 id="desktop-error-title" className="text-xl font-semibold tracking-tight">{title}</h1>
-            <p className="mt-2 text-sm leading-6 text-slate-600 [overflow-wrap:anywhere]">{hint}</p>
+            <p className="mt-2 text-sm leading-6 text-slate-600 [overflow-wrap:anywhere] dark:text-slate-400">{hint}</p>
           </div>
-          <div className="my-5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
-            <code className="inline-block max-w-full break-all rounded bg-slate-200/70 px-1.5 py-0.5 font-mono text-[11px]">{code}</code>
+          <div className="my-5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-950/70 dark:text-slate-300">
+            <code className="inline-block max-w-full break-all rounded bg-slate-200/70 px-1.5 py-0.5 font-mono text-[11px] dark:bg-slate-800 dark:text-slate-200">{code}</code>
             <p className="mt-2 leading-5 [overflow-wrap:anywhere]">{message}</p>
             {details?.trim() && (
-              <details className="group mt-2 border-t border-slate-200 pt-2">
-                <summary className="flex w-fit cursor-pointer list-none items-center gap-1 font-medium text-slate-800">
+              <details className="group mt-2 border-t border-slate-200 pt-2 dark:border-slate-700">
+                <summary className="flex w-fit cursor-pointer list-none items-center gap-1 font-medium text-slate-800 dark:text-slate-200">
                   <ChevronRight className="size-3.5 group-open:rotate-90" aria-hidden="true" />
                   Diagnostics
                 </summary>
@@ -129,7 +129,7 @@ export function DesktopErrorView({
           </div>
           <div className="flex flex-wrap gap-2 text-sm font-medium">
             {canRetry && (
-              <button type="button" onClick={onRetry} className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3.5 py-2 text-white hover:bg-slate-700">
+              <button type="button" onClick={onRetry} className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3.5 py-2 text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white">
                 <RefreshCw aria-hidden="true" className="size-4" />
                 {retryLabel}
               </button>
@@ -138,7 +138,7 @@ export function DesktopErrorView({
               type="button"
               onClick={onOpenFolder}
               className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 ${
-                canRetry ? 'border border-slate-300 hover:bg-slate-50' : 'bg-slate-900 text-white hover:bg-slate-700'
+                canRetry ? 'border border-slate-300 hover:bg-slate-50 dark:border-slate-600 dark:hover:bg-slate-800' : 'bg-slate-900 text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white'
               }`}
             >
               <FolderOpen aria-hidden="true" className="size-4" />
@@ -147,8 +147,8 @@ export function DesktopErrorView({
           </div>
         </div>
         {alternatives.length > 0 && (
-          <nav aria-label="Recent workspaces" className="border-t border-slate-200 px-4 py-4">
-            <h2 className="mb-1 px-2 text-xs font-medium text-slate-600">Recent workspaces</h2>
+          <nav aria-label="Recent workspaces" className="border-t border-slate-200 px-4 py-4 dark:border-slate-800">
+            <h2 className="mb-1 px-2 text-xs font-medium text-slate-600 dark:text-slate-400">Recent workspaces</h2>
             <div className="max-h-44 overflow-auto">
               {alternatives.map((item) => (
                 <button
@@ -156,12 +156,12 @@ export function DesktopErrorView({
                   type="button"
                   onClick={() => onSelectWorkspace(item.instance_id)}
                   title={item.path}
-                  className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-slate-50"
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800"
                 >
-                  <Folder className="size-4 shrink-0 text-slate-500" aria-hidden="true" />
+                  <Folder className="size-4 shrink-0 text-slate-500 dark:text-slate-400" aria-hidden="true" />
                   <span className="max-w-1/2 truncate text-sm font-medium">{item.label}</span>
-                  <span className="flex-1 truncate font-mono text-xs text-slate-500">{item.path}</span>
-                  <ArrowUpRight className="size-4 shrink-0 text-slate-500" aria-hidden="true" />
+                  <span className="flex-1 truncate font-mono text-xs text-slate-500 dark:text-slate-400">{item.path}</span>
+                  <ArrowUpRight className="size-4 shrink-0 text-slate-500 dark:text-slate-400" aria-hidden="true" />
                 </button>
               ))}
             </div>

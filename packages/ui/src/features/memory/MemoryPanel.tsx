@@ -90,7 +90,7 @@ export function MemoryPanel({ defaultExternalScope = '' }: MemoryPanelProps) {
   return (
     <div data-testid="memory-panel" className="space-y-3 text-xs">
       <div className="space-y-1.5">
-        <label className="block text-[11px] font-medium text-slate-600">
+        <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300">
           external_scope filter
         </label>
         <input
@@ -98,7 +98,7 @@ export function MemoryPanel({ defaultExternalScope = '' }: MemoryPanelProps) {
           value={externalScope}
           onChange={(e) => setExternalScope(e.target.value)}
           placeholder="Optional external_scope..."
-          className="w-full rounded border border-slate-300 px-2 py-1 text-xs focus:border-slate-900 focus:outline-none"
+          className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
         />
       </div>
 
@@ -110,12 +110,12 @@ export function MemoryPanel({ defaultExternalScope = '' }: MemoryPanelProps) {
             value={recallQuery}
             onChange={(e) => setRecallQuery(e.target.value)}
             placeholder="Recall memories..."
-            className="w-full rounded border border-slate-300 py-1 pl-6 pr-2 text-xs focus:border-slate-900 focus:outline-none"
+            className="w-full rounded border border-slate-300 bg-white py-1 pl-6 pr-2 text-xs text-slate-900 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
           />
         </div>
         <button
           type="submit"
-          className="rounded bg-slate-900 px-2.5 py-1 text-[11px] text-white hover:bg-slate-800"
+          className="rounded bg-slate-900 px-2.5 py-1 text-[11px] text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
         >
           Recall
         </button>
@@ -123,15 +123,15 @@ export function MemoryPanel({ defaultExternalScope = '' }: MemoryPanelProps) {
           <button
             type="button"
             onClick={() => setRecalled(null)}
-            className="rounded border border-slate-300 px-2 py-1 text-[11px]"
+            className="rounded border border-slate-300 px-2 py-1 text-[11px] dark:border-slate-600 dark:text-slate-200"
           >
             All
           </button>
         )}
       </form>
 
-      <form onSubmit={handleCreate} className="space-y-1.5 rounded border border-slate-200 p-2">
-        <p className="flex items-center gap-1 font-medium text-slate-700">
+      <form onSubmit={handleCreate} className="space-y-1.5 rounded border border-slate-200 p-2 dark:border-slate-700">
+        <p className="flex items-center gap-1 font-medium text-slate-700 dark:text-slate-200">
           <Brain className="h-3.5 w-3.5" />
           <span>Add Scoped Memory</span>
         </p>
@@ -140,19 +140,19 @@ export function MemoryPanel({ defaultExternalScope = '' }: MemoryPanelProps) {
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           placeholder="Title"
-          className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
+          className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
         />
         <textarea
           rows={2}
           value={content}
           onChange={(e) => setContent(e.target.value)}
           placeholder="Memory content..."
-          className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
+          className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
         />
         <button
           type="submit"
           disabled={!title.trim() || !content.trim()}
-          className="inline-flex items-center gap-1 rounded bg-slate-900 px-2.5 py-1 text-[11px] text-white hover:bg-slate-800 disabled:opacity-50"
+          className="inline-flex items-center gap-1 rounded bg-slate-900 px-2.5 py-1 text-[11px] text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
         >
           <Plus className="h-3 w-3" />
           <span>Save Memory</span>
@@ -165,7 +165,7 @@ export function MemoryPanel({ defaultExternalScope = '' }: MemoryPanelProps) {
           trustLabel="untrusted_memory"
         >
           {recalled.summary && (
-            <p className="mb-1.5 whitespace-pre-wrap text-[11px] text-slate-800">
+            <p className="mb-1.5 whitespace-pre-wrap text-[11px] text-slate-800 dark:text-slate-100">
               {recalled.summary}
             </p>
           )}
@@ -174,11 +174,11 @@ export function MemoryPanel({ defaultExternalScope = '' }: MemoryPanelProps) {
               {recalled.citations.map((c, idx) => (
                 <div
                   key={`${c.memory_id ?? 'cit'}-${idx}`}
-                  className="flex flex-wrap items-center gap-1 text-[10px] text-slate-700"
+                  className="flex flex-wrap items-center gap-1 text-[10px] text-slate-700 dark:text-slate-300"
                 >
                   <span className="font-medium">{c.title ?? c.memory_id ?? 'citation'}</span>
                   {c.authority_level && (
-                    <span className="rounded bg-indigo-100 px-1 text-indigo-900">
+                    <span className="rounded bg-indigo-100 px-1 text-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-200">
                       authority:{c.authority_level}
                     </span>
                   )}
@@ -201,14 +201,14 @@ export function MemoryPanel({ defaultExternalScope = '' }: MemoryPanelProps) {
           >
             <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
               <div className="flex flex-wrap gap-1 text-[10px]">
-                <span className="rounded bg-slate-200 px-1.5 py-0.5">{mem.scope}</span>
+                <span className="rounded bg-slate-200 px-1.5 py-0.5 dark:bg-slate-800 dark:text-slate-200">{mem.scope}</span>
                 {mem.authority_level && (
-                  <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-indigo-900">
+                  <span className="rounded bg-indigo-100 px-1.5 py-0.5 text-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-200">
                     authority:{mem.authority_level}
                   </span>
                 )}
                 {mem.external_scope && (
-                  <span className="rounded bg-sky-100 px-1.5 py-0.5 font-mono text-sky-900">
+                  <span className="rounded bg-sky-100 px-1.5 py-0.5 font-mono text-sky-900 dark:bg-sky-950/60 dark:text-sky-200">
                     {mem.external_scope}
                   </span>
                 )}
@@ -217,12 +217,12 @@ export function MemoryPanel({ defaultExternalScope = '' }: MemoryPanelProps) {
                 type="button"
                 aria-label={`Delete memory ${mem.title}`}
                 onClick={() => void handleDelete(mem.memory_id)}
-                className="rounded p-0.5 text-rose-600 hover:bg-rose-100"
+                className="rounded p-0.5 text-rose-600 hover:bg-rose-100 dark:text-rose-400 dark:hover:bg-rose-950/60"
               >
                 <Trash2 className="h-3 w-3" />
               </button>
             </div>
-            <p className="whitespace-pre-wrap text-[11px] text-slate-800">{mem.content}</p>
+            <p className="whitespace-pre-wrap text-[11px] text-slate-800 dark:text-slate-100">{mem.content}</p>
           </UntrustedBlock>
         ))}
       </div>

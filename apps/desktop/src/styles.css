@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @source "../../../packages/ui/src";
+@custom-variant dark (&:where([data-zen-theme="dark"], [data-zen-theme="dark"] *));
 
 /* Keep the shared header usable at the desktop window's 960px minimum,
    even with long project, provider and model names. */
