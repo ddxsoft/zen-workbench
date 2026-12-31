@@ -4,15 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       zen_agent_repo:
-        description: Repository containing the zen-personal release
+        description: Engine repository. Other repositories require a release tag.
         type: string
         required: true
         default: ddxsoft/zen-agent
       zen_agent_version:
-        description: Release tag
+        description: Optional release tag. Leave blank to build the pinned ddxsoft/zen-agent commit.
         type: string
-        required: true
-        default: v0.34.0
+        required: false
   push:
     tags: ['desktop-v*']
 
@@ -21,7 +20,6 @@ permissions:
 
 env:
   ZEN_AGENT_REPO: ${{ inputs.zen_agent_repo || 'ddxsoft/zen-agent' }}
-  ZEN_AGENT_VERSION: ${{ inputs.zen_agent_version || 'v0.34.0' }}
   CARGO_INCREMENTAL: '0'
 
 jobs:
@@ -30,10 +28,28 @@ jobs:
     timeout-minutes: 20
     outputs:
       source: ${{ steps.engine.outputs.source }}
+      commit: ${{ steps.engine.outputs.commit }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Select pinned engine source or an explicit release
+        id: engine
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.zen_agent_version }}
+        run: |
+          if [[ -n "$RELEASE_TAG" ]]; then
+            echo 'source=release' >> "$GITHUB_OUTPUT"
+          elif [[ "$ZEN_AGENT_REPO" == ddxsoft/zen-agent ]]; then
+            commit="$(sed 's/\r$//' apps/desktop/zen-agent.rev)"
+            [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::Invalid zen-agent commit'; exit 1; }
+            echo 'source=pinned' >> "$GITHUB_OUTPUT"
+            echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          else
+            echo '::error::An explicit release tag is required for other repositories.'
+            exit 1
+          fi
       - uses: actions/setup-node@v6
         with:
           node-version: 22
@@ -42,21 +58,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm check:contract && pnpm typecheck && pnpm test && pnpm test:scripts
-      - name: Select a verified release or the pinned v0.34.0 source
-        id: engine
-        shell: bash
-        run: |
-          node --input-type=module <<'JS'
-          import { appendFileSync } from 'node:fs';
-          const { ZEN_AGENT_REPO: repo, ZEN_AGENT_VERSION: version } = process.env;
-          let source = 'release';
-          if (repo === 'ddxsoft/zen-agent' && version === 'v0.34.0') {
-            const res = await fetch('https://api.github.com/repos/ddxsoft/zen-agent/releases/tags/v0.34.0');
-            if (res.status === 404) source = 'pinned';
-            else if (!res.ok) throw new Error('Release lookup failed: HTTP ' + res.status);
-          }
-          appendFileSync(process.env.GITHUB_OUTPUT, 'source=' + source + '\n');
-          JS
 
   package-desktop:
     needs: verify-workspace
@@ -85,6 +86,7 @@ jobs:
       run:
         shell: bash
     env:
+      ZEN_AGENT_VERSION: ${{ inputs.zen_agent_version || needs.verify-workspace.outputs.commit }}
       TARGET: ${{ matrix.target }}
       EXT: ${{ matrix.extension }}
       BUNDLE_DIR: apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle
@@ -118,14 +120,14 @@ jobs:
           pnpm stage:sidecar --source release --repo "$ZEN_AGENT_REPO" \
             --version "$ZEN_AGENT_VERSION" --target "$TARGET"
 
-      # The public v0.34.0 tag predates release assets. Never fall back after
-      # a checksum error, a missing asset on an existing release, or a network error.
-      - name: Check out the pinned zen-agent v0.34.0 source
+      # Pinned source and explicit releases are independent. A missing or
+      # invalid release artifact must fail verification without falling back.
+      - name: Check out the pinned zen-agent source
         if: needs.verify-workspace.outputs.source == 'pinned'
         uses: actions/checkout@v6
         with:
           repository: ddxsoft/zen-agent
-          ref: 5379909296a4f7df161d19e712b08bb8b99dc1cf
+          ref: ${{ needs.verify-workspace.outputs.commit }}
           path: engine-source
           persist-credentials: false
       - name: Fetch locked engine dependencies
@@ -133,7 +135,9 @@ jobs:
         env:
           CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
           GIT_TERMINAL_PROMPT: '0'
-        run: cargo fetch --locked --manifest-path engine-source/Cargo.toml --target "$TARGET"
+        run: |
+          test "$(git -C engine-source rev-parse HEAD)" = "$ZEN_AGENT_VERSION"
+          cargo fetch --locked --manifest-path engine-source/Cargo.toml --target "$TARGET"
       - name: Compile and stage the pinned native engine
         id: compile_engine
         if: needs.verify-workspace.outputs.source == 'pinned'
@@ -235,9 +239,41 @@ jobs:
         run: |
           app="$BUNDLE_DIR/macos/Zen Workbench.app"
           ditto -c -k --keepParent "$app" "$app.zip"
+          expanded="$(mktemp -d "$RUNNER_TEMP/workbench-app.XXXXXX")"
+          ditto -x -k "$app.zip" "$expanded"
+          archived="$expanded/Zen Workbench.app"
+          codesign --verify --deep --strict "$archived"
           node scripts/verify-desktop-bundle.mjs --platform darwin --bundle-dir "$BUNDLE_DIR" \
             --checksums-out "$SUMS" --require-signed
-          cp "$BUNDLE_DIR"/dmg/*.dmg "$app.zip" dist-checksums/
+          dmg=("$BUNDLE_DIR"/dmg/*.dmg)
+          test "${#dmg[@]}" -eq 1
+          hdiutil verify "${dmg[0]}"
+          mountpoint="$(mktemp -d "$RUNNER_TEMP/workbench-dmg.XXXXXX")"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mountpoint" "${dmg[0]}"
+          trap 'hdiutil detach "$mountpoint"' EXIT
+          mounted="$mountpoint/Zen Workbench.app"
+          codesign --verify --deep --strict "$mounted"
+          arch="${TARGET%%-*}"
+          if [[ "$arch" == aarch64 ]]; then arch=arm64; fi
+          for binary in zen-workbench-desktop zen-personal; do
+            exe="Contents/MacOS/$binary"
+            test -x "$mounted/$exe"
+            lipo "$mounted/$exe" -verify_arch "$arch"
+            test -x "$archived/$exe"
+            cmp "$app/$exe" "$archived/$exe"
+            cmp "$app/$exe" "$mounted/$exe"
+          done
+          ZEN_DESKTOP_TEST_PERSONAL_BIN="$mounted/Contents/MacOS/zen-personal" pnpm desktop:smoke:real-sidecar
+          cp "${dmg[0]}" "$app.zip" dist-checksums/
+      - name: Check the exact files queued for upload
+        run: |
+          cd dist-checksums
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            shasum -a 256 -c "${SUMS##*/}"
+          else
+            sha256sum -c "${SUMS##*/}"
+          fi
+          cat "${SUMS##*/}"
       - name: Upload verified installers and SHA-256 checksums
         uses: actions/upload-artifact@v4
         with:
