@@ -1,6 +1,6 @@
 # zen-workbench
 
-Standalone personal workbench & reusable multi-agent UI foundation for `zen-agent` (`zen.workbench/v1`, 50 paths / 54 operations).
+Standalone personal workbench & reusable multi-agent UI foundation for `zen-agent` (`zen.workbench/v1`, 53 paths / 59 operations).
 
 ## Workspace Topology
 

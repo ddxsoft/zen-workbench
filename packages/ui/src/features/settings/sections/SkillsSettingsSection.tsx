@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ArrowUpRight, Layers, RefreshCw, Trash2 } from 'lucide-react';
-import { WorkbenchApiError } from '@zen-agent/workbench-sdk';
+import { WorkbenchApiError, type SkillsConfigResponse } from '@zen-agent/workbench-sdk';
 import { useWorkbenchStore } from '../../../store/workbenchStore.js';
 import { CapabilityBadge } from '../components/CapabilityBadge.js';
 import { ConfigSnippetCard } from '../components/ConfigSnippetCard.js';
 import {
   formatSkillsConfigSnippet,
+  splitListInput,
   type SkillsConfigDraft,
   type SnippetFormat,
 } from '../configGenerators.js';
@@ -29,6 +30,10 @@ export function SkillsSettingsSection({ onClose }: SkillsSettingsSectionProps) {
 
   const [refreshing, setRefreshing] = useState(false);
   const [detaching, setDetaching] = useState<string | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [allowedRoots, setAllowedRoots] = useState<string[]>([]);
+  const [loadingConfig, setLoadingConfig] = useState(false);
+  const [savingConfig, setSavingConfig] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'info' | 'warning' | 'error'; text: string } | null>(
     null
   );
@@ -38,6 +43,77 @@ export function SkillsSettingsSection({ onClose }: SkillsSettingsSectionProps) {
     autoRefreshCatalog: true,
     defaultWorkspaceSkills: '',
   });
+
+  const applyConfigResponse = useCallback((res: SkillsConfigResponse) => {
+    setRevision(res.revision);
+    setAllowedRoots(res.config.allowed_roots ?? []);
+    setDraft({
+      extraDirs: res.config.extra_dirs.join(', '),
+      autoRefreshCatalog: res.config.auto_refresh_catalog,
+      defaultWorkspaceSkills: res.config.default_workspace_skills.join(', '),
+    });
+  }, []);
+
+  const loadConfig = useCallback(async () => {
+    if (!client || !canWrite) return;
+    setLoadingConfig(true);
+    try {
+      const res = await client.getSkillsConfig();
+      applyConfigResponse(res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to load skills config';
+      setNotice({ kind: 'error', text: msg });
+      reportError(err, msg);
+    } finally {
+      setLoadingConfig(false);
+    }
+  }, [client, canWrite, applyConfigResponse, reportError]);
+
+  useEffect(() => {
+    void loadConfig();
+  }, [loadConfig]);
+
+  const handleSaveConfig = async () => {
+    if (!client || !canWrite) return;
+    setSavingConfig(true);
+    setNotice(null);
+    try {
+      const res = await client.updateSkillsConfig({
+        expected_revision: revision,
+        extra_dirs: splitListInput(draft.extraDirs),
+        auto_refresh_catalog: draft.autoRefreshCatalog,
+        default_workspace_skills: splitListInput(draft.defaultWorkspaceSkills),
+      });
+      applyConfigResponse(res);
+      await refreshCore();
+      setNotice({
+        kind: 'info',
+        text: `Saved skills config (rev ${res.revision})${res.hot_reloaded ? ' · hot-reloaded' : ''}.`,
+      });
+    } catch (err) {
+      if (err instanceof WorkbenchApiError && err.status === 409) {
+        await loadConfig();
+        setNotice({
+          kind: 'warning',
+          text: 'Skills config revision conflict (409). Reloaded latest settings — please review and save again.',
+        });
+      } else {
+        const msg = err instanceof Error ? err.message : 'Failed to save skills config';
+        setNotice({ kind: 'error', text: msg });
+        reportError(err, msg);
+      }
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const toggleDefaultSkill = (skillName: string) => {
+    const current = splitListInput(draft.defaultWorkspaceSkills);
+    const next = current.includes(skillName)
+      ? current.filter((item) => item !== skillName)
+      : [...current, skillName];
+    setDraft({ ...draft, defaultWorkspaceSkills: next.join(', ') });
+  };
 
   const handleRefreshCatalog = async () => {
     if (!client) return;
@@ -82,16 +158,22 @@ export function SkillsSettingsSection({ onClose }: SkillsSettingsSectionProps) {
     }
   };
 
+  const selectedDefaults = new Set(splitListInput(draft.defaultWorkspaceSkills));
   const snippet = formatSkillsConfigSnippet(draft, format);
 
   return (
     <div data-testid="settings-section-skills" className="space-y-5 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-slate-600 dark:text-slate-400">
-          Inspect workspace skill catalog, manage active session attachments, and draft discovery
-          settings.
+          Inspect workspace skill catalog, manage active session attachments, and configure
+          discovery paths.
         </p>
         <div className="flex items-center gap-1.5">
+          {canWrite && (
+            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+              rev {revision}
+            </span>
+          )}
           <CapabilityBadge enabled liveLabel="Catalog Live" />
           <CapabilityBadge enabled={canWrite} flagName="skills_config_write" />
         </div>
@@ -217,18 +299,31 @@ export function SkillsSettingsSection({ onClose }: SkillsSettingsSectionProps) {
 
       <section className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-700">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-semibold text-slate-800 dark:text-slate-100">
-            Discovery & Default Skills Config
-          </h3>
+          <div>
+            <h3 className="font-semibold text-slate-800 dark:text-slate-100">
+              Discovery & Default Skills Config
+            </h3>
+            {loadingConfig && (
+              <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                Loading current skills configuration...
+              </p>
+            )}
+            {allowedRoots.length > 0 && (
+              <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                Allowed roots: <span className="font-mono">{allowedRoots.join(', ')}</span>
+              </p>
+            )}
+          </div>
           <button
             type="button"
-            disabled={!canWrite}
+            disabled={!canWrite || savingConfig}
+            onClick={() => void handleSaveConfig()}
             title={
               canWrite ? 'Save skills config' : 'Requires engine capability flag: skills_config_write'
             }
             className="rounded-md bg-slate-900 px-3 py-1 text-[11px] font-medium text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
           >
-            Save Skills Config
+            {savingConfig ? 'Saving...' : 'Save Skills Config'}
           </button>
         </div>
 
@@ -239,27 +334,54 @@ export function SkillsSettingsSection({ onClose }: SkillsSettingsSectionProps) {
             </span>
             <input
               type="text"
+              aria-label="Extra Skill Directories"
               value={draft.extraDirs}
               onChange={(e) => setDraft({ ...draft, extraDirs: e.target.value })}
-              placeholder="./team-skills, ~/.zen-agent/skills"
+              placeholder="team-skills, custom-skills"
               className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
             />
           </label>
-          <label className="space-y-1">
-            <span className="block text-[11px] font-medium text-slate-700 dark:text-slate-300">
-              Default Workspace Skills
-            </span>
-            <input
-              type="text"
-              value={draft.defaultWorkspaceSkills}
-              onChange={(e) => setDraft({ ...draft, defaultWorkspaceSkills: e.target.value })}
-              placeholder="code-review, docs-helper"
-              className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
-            />
-          </label>
+          <div className="space-y-1.5">
+            <label className="space-y-1">
+              <span className="block text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                Default Workspace Skills
+              </span>
+              <input
+                type="text"
+                aria-label="Default Workspace Skills"
+                value={draft.defaultWorkspaceSkills}
+                onChange={(e) => setDraft({ ...draft, defaultWorkspaceSkills: e.target.value })}
+                placeholder="code-review, docs-helper"
+                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100"
+              />
+            </label>
+            {skillCatalog.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {skillCatalog.map((entry) => {
+                  const active = selectedDefaults.has(entry.skill_name);
+                  return (
+                    <button
+                      key={entry.skill_name}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => toggleDefaultSkill(entry.skill_name)}
+                      className={`rounded-full px-2 py-0.5 font-mono text-[10px] transition ${
+                        active
+                          ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                          : 'border border-slate-300 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      {entry.skill_name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
           <label className="flex items-center gap-2 text-[11px] text-slate-700 dark:text-slate-300">
             <input
               type="checkbox"
+              aria-label="Auto-refresh skill catalog"
               checked={draft.autoRefreshCatalog}
               onChange={(e) => setDraft({ ...draft, autoRefreshCatalog: e.target.checked })}
               className="h-3.5 w-3.5 accent-slate-900 dark:accent-slate-200"
@@ -274,7 +396,7 @@ export function SkillsSettingsSection({ onClose }: SkillsSettingsSectionProps) {
           format={format}
           onFormatChange={setFormat}
           content={snippet}
-          helperText="Direct editing unlocks automatically when zen-personal enables skills_config_write."
+          helperText="Generated snippets reflect the current discovery configuration."
         />
       </section>
     </div>

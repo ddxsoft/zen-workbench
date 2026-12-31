@@ -71,3 +71,24 @@ export interface SetSkillStageRequest {
   stage: string | null;
   expected_revision: number;
 }
+
+export interface SkillsConfigView {
+  extra_dirs: string[];
+  auto_refresh_catalog: boolean;
+  default_workspace_skills: string[];
+  allowed_roots?: string[];
+}
+
+export interface SkillsConfigResponse {
+  schema_version: typeof WORKBENCH_SCHEMA_VERSION;
+  revision: number;
+  config: SkillsConfigView;
+  hot_reloaded?: boolean;
+}
+
+export interface UpdateSkillsConfigRequest {
+  expected_revision: number;
+  extra_dirs?: string[];
+  auto_refresh_catalog: boolean;
+  default_workspace_skills?: string[];
+}

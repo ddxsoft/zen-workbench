@@ -5,6 +5,7 @@ import {
   WorkbenchApiError,
   WorkbenchClient,
   type ProviderProfileSummary,
+  type WebSearchConfigView,
   type WorkbenchRequestInit,
   type ZenKbConfigView,
 } from '@zen-agent/workbench-sdk';
@@ -653,6 +654,259 @@ describe('SettingsDialog & Theme System', () => {
       base_url: 'http://127.0.0.1:9090',
       auth_mode: 'bearer_env',
       default_kb_ids: [colId],
+    });
+  });
+
+  it('lights up live Web Search and Skills config when flags are enabled', async () => {
+    const calls: Array<{ method: string; path: string; body?: unknown }> = [];
+    let webSearchConflictOnce = true;
+    let skillsConflictOnce = true;
+    let webSearchRevision = 1;
+    let skillsRevision = 1;
+    let webSearchConfig: WebSearchConfigView = {
+      enabled: false,
+      provider: 'tavily',
+      endpoint: 'https://api.tavily.com',
+      api_key_env: 'TAVILY_API_KEY',
+      has_secret: false,
+      secret_hint: null as string | null,
+      max_results: 5,
+      safe_search: 'moderate' as const,
+      allowed_domains: [] as string[],
+      blocked_domains: [] as string[],
+    };
+    let skillsConfig = {
+      extra_dirs: [] as string[],
+      auto_refresh_catalog: true,
+      default_workspace_skills: [] as string[],
+      allowed_roots: ['workspace', 'profile'],
+    };
+
+    const client = new WorkbenchClient({
+      kind: 'browser-same-origin',
+      supportsCrossPortInstances: false,
+      getCredentials: () => CREDS,
+      setCredentials: () => {},
+      async fetchJson<T>(path: string, init?: WorkbenchRequestInit): Promise<T> {
+        const method = init?.method ?? 'GET';
+        const route = path.split('?')[0]!;
+        calls.push({ method, path, body: init?.body });
+
+        if (route === '/capabilities') {
+          return {
+            schema_version: 'zen.workbench/v1',
+            edition: 'personal',
+            workspace_id: 'ws-batch2',
+            listen_address: '127.0.0.1:0',
+            max_sse_connections: 4,
+            features: {
+              fixed_program: true,
+              execpolicy: true,
+              output_artifacts: true,
+              skill_stages: true,
+              plan_mode: true,
+              sse_events: true,
+              shell_async: true,
+              mcp_write: false,
+              mcp_remote_write: false,
+              mcp_controls: false,
+              provider_control: false,
+              provider_config_write: false,
+              web_search_config: true,
+              zenkb_config: false,
+              skills_config_write: true,
+              mcp_config_write: false,
+              workspace_files: true,
+              memories: true,
+            },
+          } as T;
+        }
+        if (route === '/config/web-search' && method === 'GET') {
+          return {
+            schema_version: 'zen.workbench/v1',
+            revision: webSearchRevision,
+            config: webSearchConfig,
+          } as T;
+        }
+        if (route === '/config/web-search' && method === 'PUT') {
+          if (webSearchConflictOnce) {
+            webSearchConflictOnce = false;
+            webSearchRevision = 2;
+            throw new WorkbenchApiError(409, 'workbench.conflict', 'stale revision', false);
+          }
+          const body = init?.body as Record<string, unknown>;
+          webSearchRevision = 3;
+          webSearchConfig = {
+            enabled: body.enabled as boolean,
+            provider: body.provider as string,
+            endpoint: body.endpoint as string,
+            api_key_env: (body.api_key_env as string | null) ?? null,
+            has_secret: true,
+            secret_hint: 'tvly...99',
+            max_results: body.max_results as number,
+            safe_search: body.safe_search as 'moderate',
+            allowed_domains: (body.allowed_domains as string[]) ?? [],
+            blocked_domains: (body.blocked_domains as string[]) ?? [],
+          };
+          return {
+            schema_version: 'zen.workbench/v1',
+            revision: webSearchRevision,
+            config: webSearchConfig,
+            hot_reloaded: true,
+          } as T;
+        }
+        if (route === '/config/web-search/test' && method === 'POST') {
+          return {
+            schema_version: 'zen.workbench/v1',
+            result: {
+              ok: true,
+              status: 'ready',
+              reason_code: 'web.check_ready',
+              message: 'Tavily reachable',
+              provider: 'tavily',
+              latency_ms: 21,
+            },
+          } as T;
+        }
+        if (route === '/config/skills' && method === 'GET') {
+          return {
+            schema_version: 'zen.workbench/v1',
+            revision: skillsRevision,
+            config: skillsConfig,
+          } as T;
+        }
+        if (route === '/config/skills' && method === 'PUT') {
+          if (skillsConflictOnce) {
+            skillsConflictOnce = false;
+            skillsRevision = 2;
+            throw new WorkbenchApiError(409, 'workbench.conflict', 'stale skills revision', false);
+          }
+          const body = init?.body as Record<string, unknown>;
+          skillsRevision = 3;
+          skillsConfig = {
+            extra_dirs: (body.extra_dirs as string[]) ?? [],
+            auto_refresh_catalog: body.auto_refresh_catalog as boolean,
+            default_workspace_skills: (body.default_workspace_skills as string[]) ?? [],
+            allowed_roots: ['workspace', 'profile'],
+          };
+          return {
+            schema_version: 'zen.workbench/v1',
+            revision: skillsRevision,
+            config: skillsConfig,
+            hot_reloaded: true,
+          } as T;
+        }
+        if (route === '/skills/catalog') {
+          return {
+            items: [
+              {
+                skill_name: 'research',
+                display_name: 'Research',
+                description: 'Web research skill',
+                package_version: '1.0.0',
+                stages: [],
+                is_attachable: true,
+              },
+            ],
+          } as T;
+        }
+        if (route === '/sessions') return { items: [] } as T;
+        if (route === '/programs/runs') return { items: [] } as T;
+        throw new Error(`Unhandled mock request: ${method} ${path}`);
+      },
+      async openEventStream(_path, options) {
+        options.onOpen?.();
+        await new Promise<void>((resolve) => {
+          options.signal.addEventListener('abort', () => resolve(), { once: true });
+        });
+      },
+    });
+
+    render(<ZenWorkbenchApp client={client} initialCredentials={CREDS} />);
+    fireEvent.click(await screen.findByTestId('open-settings-button'));
+
+    // --- Web Search live ---
+    fireEvent.click(await screen.findByTestId('settings-nav-web-search'));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'GET' && c.path === '/config/web-search')).toBe(true)
+    );
+    expect(screen.getByRole('button', { name: 'Save Web Search Config' })).toBeEnabled();
+    expect(screen.getByRole('option', { name: /Brave Search \(snippet only\)/ })).toBeDisabled();
+
+    const wsSecret = screen.getByLabelText('Web Search API Key') as HTMLInputElement;
+    fireEvent.change(wsSecret, { target: { value: 'tvly-secret-9999' } });
+    expect(screen.getByTestId('settings-section-web-search')).not.toHaveTextContent('tvly-secret-9999');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Test Connectivity' }));
+    expect(await screen.findByTestId('web-search-test-result')).toHaveTextContent('Tavily reachable');
+
+    // First save hits 409 and reloads rev 2
+    fireEvent.click(screen.getByRole('button', { name: 'Save Web Search Config' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('409');
+    await waitFor(() =>
+      expect(screen.getByTestId('settings-section-web-search')).toHaveTextContent('rev 2')
+    );
+
+    fireEvent.click(screen.getByLabelText('Enable Web Search'));
+    fireEvent.change(screen.getByLabelText('Allowed Domains'), { target: { value: 'docs.rs, github.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Web Search Config' }));
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent('Saved web search config (rev 3) · hot-reloaded')
+    );
+    expect(wsSecret.value).toBe('');
+    const wsPut = calls.filter((c) => c.method === 'PUT' && c.path === '/config/web-search').at(-1);
+    expect(wsPut?.body).toMatchObject({
+      expected_revision: 2,
+      enabled: true,
+      provider: 'tavily',
+      api_key: 'tvly-secret-9999',
+      allowed_domains: ['docs.rs', 'github.com'],
+    });
+
+    // --- Skills config live ---
+    fireEvent.click(screen.getByTestId('settings-nav-skills'));
+    const skillsSection = await screen.findByTestId('settings-section-skills');
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'GET' && c.path === '/config/skills')).toBe(true)
+    );
+    expect(skillsSection).toHaveTextContent('Allowed roots: workspace, profile');
+    expect(screen.getByRole('button', { name: 'Save Skills Config' })).toBeEnabled();
+
+    fireEvent.change(screen.getByLabelText('Extra Skill Directories'), {
+      target: { value: 'team-skills' },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'research' }));
+    expect((screen.getByLabelText('Default Workspace Skills') as HTMLInputElement).value).toBe(
+      'research'
+    );
+
+    // First save hits 409 and reloads rev 2
+    fireEvent.click(screen.getByRole('button', { name: 'Save Skills Config' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('409');
+    await waitFor(() =>
+      expect(screen.getByTestId('settings-section-skills')).toHaveTextContent('rev 2')
+    );
+
+    fireEvent.change(screen.getByLabelText('Extra Skill Directories'), {
+      target: { value: 'team-skills' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'research' }));
+    const catalogCallsBefore = calls.filter((c) => c.path.startsWith('/skills/catalog')).length;
+    fireEvent.click(screen.getByRole('button', { name: 'Save Skills Config' }));
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent('Saved skills config (rev 3) · hot-reloaded')
+    );
+    await waitFor(() =>
+      expect(calls.filter((c) => c.path.startsWith('/skills/catalog')).length).toBeGreaterThan(
+        catalogCallsBefore
+      )
+    );
+    const skillsPut = calls.filter((c) => c.method === 'PUT' && c.path === '/config/skills').at(-1);
+    expect(skillsPut?.body).toMatchObject({
+      expected_revision: 2,
+      extra_dirs: ['team-skills'],
+      auto_refresh_catalog: true,
+      default_workspace_skills: ['research'],
     });
   });
 });

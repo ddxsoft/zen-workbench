@@ -260,4 +260,78 @@ describe('WorkbenchClient', () => {
       });
     }
   });
+
+  it('serializes batch 2 web search and skills config operations and propagates 409/400 errors', async () => {
+    const { calls, transport } = createMockTransport();
+    const client = new WorkbenchClient(transport);
+
+    const webSearchBody = {
+      expected_revision: 1,
+      enabled: true,
+      provider: 'tavily' as const,
+      endpoint: 'https://api.tavily.com',
+      api_key_env: 'TAVILY_API_KEY',
+      max_results: 5,
+      safe_search: 'moderate' as const,
+      allowed_domains: ['docs.rs'],
+      blocked_domains: [],
+    };
+    const testWebSearchBody = {
+      provider: 'tavily' as const,
+      endpoint: 'https://api.tavily.com',
+      api_key_env: 'TAVILY_API_KEY',
+    };
+    const skillsBody = {
+      expected_revision: 2,
+      extra_dirs: ['team-skills'],
+      auto_refresh_catalog: true,
+      default_workspace_skills: ['research'],
+    };
+
+    await client.getWebSearchConfig();
+    await client.updateWebSearchConfig(webSearchBody);
+    await client.testWebSearchConfig(testWebSearchBody);
+    await client.testWebSearchConfig();
+    await client.getSkillsConfig();
+    await client.updateSkillsConfig(skillsBody);
+
+    expect(calls[0]).toEqual({ path: '/config/web-search', init: undefined });
+    expect(calls[1]).toEqual({
+      path: '/config/web-search',
+      init: { method: 'PUT', body: webSearchBody },
+    });
+    expect(calls[2]).toEqual({
+      path: '/config/web-search/test',
+      init: { method: 'POST', body: testWebSearchBody },
+    });
+    expect(calls[3]).toEqual({
+      path: '/config/web-search/test',
+      init: { method: 'POST', body: {} },
+    });
+    expect(calls[4]).toEqual({ path: '/config/skills', init: undefined });
+    expect(calls[5]).toEqual({
+      path: '/config/skills',
+      init: { method: 'PUT', body: skillsBody },
+    });
+
+    for (const [status, code] of [
+      [409, 'workbench.conflict'],
+      [400, 'workbench.invalid_input'],
+    ] as const) {
+      const failingClient = new WorkbenchClient({
+        ...transport,
+        async fetchJson() {
+          throw new WorkbenchApiError(status, code, `failed with ${status}`, false);
+        },
+      });
+      await expect(failingClient.updateWebSearchConfig(webSearchBody)).rejects.toMatchObject({
+        status,
+        code,
+      });
+      await expect(failingClient.updateSkillsConfig(skillsBody)).rejects.toMatchObject({
+        status,
+        code,
+      });
+    }
+  });
 });

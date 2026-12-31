@@ -43,17 +43,23 @@ import type {
   SetSkillStageRequest,
   ShellRunListResponse,
   SkillCatalogResponse,
+  SkillsConfigResponse,
   SubmitTurnRequest,
   SubmitTurnResponse,
   SwitchModelRequest,
   SwitchModelResponse,
   SwitchProviderProfileRequest,
   SwitchProviderProfileResponse,
+  TestWebSearchConfigRequest,
   TestZenKbConfigRequest,
   TranscriptResponse,
+  UpdateSkillsConfigRequest,
+  UpdateWebSearchConfigRequest,
   UpdateZenKbConfigRequest,
   UpsertProviderProfileRequest,
   UpsertProviderProfileResponse,
+  WebSearchConfigResponse,
+  WebSearchTestResponse,
   ZenKbCollectionsResponse,
   ZenKbConfigResponse,
   ZenKbTestResponse,
@@ -73,7 +79,7 @@ function withQuery(path: string, params: Record<string, string | number | boolea
 const enc = (value: string): string => encodeURIComponent(value);
 
 /**
- * Typed client covering all 50 distinct paths / 54 operations of `zen.workbench/v1`.
+ * Typed client covering all 53 distinct paths / 59 operations of `zen.workbench/v1`.
  */
 export class WorkbenchClient {
   readonly transport: WorkbenchTransport;
@@ -399,6 +405,33 @@ export class WorkbenchClient {
 
   listZenKbCollections(): Promise<ZenKbCollectionsResponse> {
     return this.transport.fetchJson('/config/zenkb/collections');
+  }
+
+  // --- Web Search Config (3 ops) ---
+
+  getWebSearchConfig(): Promise<WebSearchConfigResponse> {
+    return this.transport.fetchJson('/config/web-search');
+  }
+
+  updateWebSearchConfig(body: UpdateWebSearchConfigRequest): Promise<WebSearchConfigResponse> {
+    return this.transport.fetchJson('/config/web-search', { method: 'PUT', body });
+  }
+
+  testWebSearchConfig(body?: TestWebSearchConfigRequest): Promise<WebSearchTestResponse> {
+    return this.transport.fetchJson('/config/web-search/test', {
+      method: 'POST',
+      body: body ?? {},
+    });
+  }
+
+  // --- Skills Discovery Config (2 ops) ---
+
+  getSkillsConfig(): Promise<SkillsConfigResponse> {
+    return this.transport.fetchJson('/config/skills');
+  }
+
+  updateSkillsConfig(body: UpdateSkillsConfigRequest): Promise<SkillsConfigResponse> {
+    return this.transport.fetchJson('/config/skills', { method: 'PUT', body });
   }
 
   // --- Readonly Workspace Files (3 ops) ---

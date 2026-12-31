@@ -341,6 +341,21 @@ describe('TauriIpcTransport.fetchJson', () => {
         retrieval: { mode: 'hybrid', top_k: 8, score_threshold: 0.35, timeout_ms: 10000, include_citations: true },
       }),
       c.testZenKbConfig(), c.listZenKbCollections(),
+      c.getWebSearchConfig(),
+      c.updateWebSearchConfig({
+        expected_revision: 0,
+        enabled: false,
+        provider: 'tavily',
+        endpoint: 'https://api.tavily.com',
+        max_results: 5,
+        safe_search: 'moderate',
+      }),
+      c.testWebSearchConfig(),
+      c.getSkillsConfig(),
+      c.updateSkillsConfig({
+        expected_revision: 0,
+        auto_refresh_catalog: true,
+      }),
       c.listSessionFiles(id), c.readSessionFileContent(id, { path: id }),
       c.searchSessionFiles(id, { q: id }), c.listMemories(),
       c.rememberMemory({ scope: id, title: id, content: id }),
@@ -358,7 +373,7 @@ describe('TauriIpcTransport.fetchJson', () => {
       expect(request.instance_id).toBe('ws');
       return request.method + ' /api/workbench/v1' + request.path.split('?')[0];
     });
-    expect(actual).toHaveLength(53);
+    expect(actual).toHaveLength(58);
     expect(actual.sort()).toEqual(expected.sort());
   });
 
