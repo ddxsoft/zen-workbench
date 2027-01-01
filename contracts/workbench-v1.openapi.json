@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Zen Agent Local Workbench API",
-    "version": "0.34.0",
+    "version": "0.36.0",
     "description": "Authoritative local personal-edition HTTP + SSE control plane contract for zen-agent (55 distinct paths / 63 operations). Requires loopback listener & peer, exact Host validation, Authorization: Bearer token (zero query tokens, zero cookies), and validated Origin.",
     "x-schema-version": "zen.workbench/v1",
     "x-error-schema-version": "zen.workbench.error/v1",
