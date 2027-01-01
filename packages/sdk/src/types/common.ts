@@ -10,6 +10,7 @@ export interface WorkbenchErrorEnvelope {
 }
 
 export interface WorkbenchFeatureFlags {
+  session_context_read?: boolean;
   fixed_program: boolean;
   execpolicy: boolean;
   output_artifacts: boolean;

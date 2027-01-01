@@ -154,7 +154,7 @@ export function ZenWorkbenchApp({
       )}
 
       <div className="flex min-h-0 flex-1">
-        <SessionSidebar plugins={plugins} />
+        <SessionSidebar plugins={plugins} portalContainer={portal} />
 
         <main className="flex min-w-0 flex-1 flex-col bg-slate-50 dark:bg-slate-950">
           <StagePillBar />

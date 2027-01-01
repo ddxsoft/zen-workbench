@@ -39,6 +39,7 @@ import type {
   ResolveInteractionRequest,
   RespondApprovalRequest,
   RespondApprovalResponse,
+  SessionContext,
   SessionListResponse,
   SessionSkillMutationResponse,
   SessionSkillStateResponse,
@@ -82,7 +83,7 @@ function withQuery(path: string, params: Record<string, string | number | boolea
 const enc = (value: string): string => encodeURIComponent(value);
 
 /**
- * Typed client covering all 54 distinct paths / 62 operations of `zen.workbench/v1`.
+ * Typed client covering all 55 distinct paths / 63 operations of `zen.workbench/v1`.
  */
 export class WorkbenchClient {
   readonly transport: WorkbenchTransport;
@@ -91,7 +92,7 @@ export class WorkbenchClient {
     this.transport = transport;
   }
 
-  // --- Capabilities & Sessions (9 ops; SSE is opened via transport.openEventStream) ---
+  // --- Capabilities & Sessions (10 ops; SSE is opened via transport.openEventStream) ---
 
   getCapabilities(): Promise<CapabilitiesResponse> {
     return this.transport.fetchJson('/capabilities');
@@ -107,6 +108,10 @@ export class WorkbenchClient {
 
   getSession(sessionId: string): Promise<SessionSummary> {
     return this.transport.fetchJson(`/sessions/${enc(sessionId)}`);
+  }
+
+  getSessionContext(sessionId: string, signal?: AbortSignal): Promise<SessionContext> {
+    return this.transport.fetchJson(`/sessions/${enc(sessionId)}/context`, { signal });
   }
 
   getSessionTranscript(sessionId: string, limit?: number): Promise<TranscriptResponse> {

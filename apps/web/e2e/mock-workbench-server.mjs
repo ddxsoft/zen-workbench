@@ -173,6 +173,7 @@ const server = createServer(async (req, res) => {
         listen_address: `127.0.0.1:${PORT}`,
         max_sse_connections: 8,
         features: {
+          session_context_read: true,
           fixed_program: true,
           execpolicy: true,
           output_artifacts: true,
@@ -220,6 +221,19 @@ const server = createServer(async (req, res) => {
       const s = sessions.get(sessionMatch[1]);
       if (!s) return sendJson(res, 404, { schema_version: 'zen.workbench.error/v1', error: 'workbench.not_found', message: 'not found', retryable: false });
       return sendJson(res, 200, { schema_version: 'zen.workbench/v1', ...s });
+    }
+
+    if (sub === '/sessions/sess-demo-1/context' && req.method === 'GET') {
+      return sendJson(res, 200, {
+        state: 'available',
+        estimated_input_units: 5401,
+        hard_input_limit_units: 8192,
+        saved_units: -42,
+        actual_input_tokens: 5279,
+        constraint_coverage: { verified: 3, required: 3 },
+        source_units: { system: 431, replay: 1730, tool_schema: 928, current_user: 2312 },
+        drop_reasons: [{ reason: 'history_removed', count: 2 }],
+      });
     }
 
     const transcriptMatch = /^\/sessions\/([^/]+)\/transcript$/.exec(sub);

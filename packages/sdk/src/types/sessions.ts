@@ -24,6 +24,27 @@ export interface SessionSummary extends SessionListItem {
   latest_task_id?: string | null;
 }
 
+export type ContextSource =
+  | 'protocol' | 'unattributed' | 'system' | 'tool_schema' | 'profile' | 'skill'
+  | 'memory' | 'knowledge' | 'session_projection' | 'replay' | 'current_user' | 'active_tool_chain';
+
+export type ContextDropReason =
+  | 'low_priority_trimmed' | 'section_cap_exceeded' | 'skill.required_context_exceeds_budget'
+  | 'reactive_compaction' | 'history_removed' | 'explicit_unit_cap' | 'explicit_byte_cap'
+  | 'budget_exhausted' | 'lower_priority' | 'lower_relevance' | 'minimum_allocation_unsatisfied'
+  | 'critical_input_exceeds_budget' | 'provider_window_missing_fallback';
+
+export interface SessionContext {
+  state: 'available' | 'partial' | 'unavailable';
+  estimated_input_units: number | null;
+  actual_input_tokens: number | null;
+  hard_input_limit_units: number | null;
+  source_units: Partial<Record<ContextSource, number>> | null;
+  drop_reasons: { reason: ContextDropReason; count: number }[];
+  saved_units: number | null;
+  constraint_coverage: { verified: number; required: number } | null;
+}
+
 export interface SessionListResponse {
   schema_version: typeof WORKBENCH_SCHEMA_VERSION;
   items: SessionListItem[];

@@ -302,6 +302,21 @@ describe('TauriIpcTransport.fetchJson', () => {
     expect(settled).toBe(false);
   });
 
+  it('requests session context as one encoded GET without a body', async () => {
+    const { invoke, createChannel } = createStubDeps();
+    invoke.mockResolvedValue({ status: 200, body: {} });
+    const transport = new TauriIpcTransport({ invoke, createChannel });
+    transport.setCredentials({ baseUrl: 'tauri://instance/ws', bearerToken: '' });
+    const client = new WorkbenchClient(transport);
+    expect(client.getSessionContext).toBeTypeOf('function');
+    await client.getSessionContext('x/y ?#');
+    expect(invoke).toHaveBeenCalledTimes(1);
+    const request = invoke.mock.calls[0]?.[1]?.request as TauriWorkbenchFetchRequest;
+    expect(request.method).toBe('GET');
+    expect(request.path).toBe('/sessions/x%2Fy%20%3F%23/context');
+    expect(request.body == null).toBe(true);
+  });
+
   it('covers every REST method and route in the pinned OpenAPI contract', async () => {
     const { invoke, createChannel } = createStubDeps();
     invoke.mockResolvedValue({ status: 200, body: {} });
@@ -310,7 +325,7 @@ describe('TauriIpcTransport.fetchJson', () => {
     const c = new WorkbenchClient(transport);
     const id = 'item';
     await Promise.all([
-      c.getCapabilities(), c.listSessions(), c.createSession(), c.getSession(id),
+      c.getCapabilities(), c.listSessions(), c.createSession(), c.getSession(id), c.getSessionContext(id),
       c.getSessionTranscript(id), c.submitTurn(id, { prompt: 'hi' }), c.cancelTurn(id, id),
       c.interruptSession(id), c.setPlanMode(id, { enabled: true }),
       c.listSessionApprovals(id), c.getApproval(id), c.listRememberedApprovals(),
@@ -377,7 +392,7 @@ describe('TauriIpcTransport.fetchJson', () => {
       expect(request.instance_id).toBe('ws');
       return request.method + ' /api/workbench/v1' + request.path.split('?')[0];
     });
-    expect(actual).toHaveLength(61);
+    expect(actual).toHaveLength(62);
     expect(actual.sort()).toEqual(expected.sort());
   });
 

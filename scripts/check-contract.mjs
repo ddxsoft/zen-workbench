@@ -33,17 +33,27 @@ for (const [, item] of paths) {
   }
 }
 
-if (paths.length !== 54 || opCount !== 62) {
-  console.error(`Expected 54 paths / 62 operations, got ${paths.length} paths / ${opCount} operations`);
+if (paths.length !== 55 || opCount !== 63) {
+  console.error(`Expected 55 paths / 63 operations, got ${paths.length} paths / ${opCount} operations`);
   process.exit(1);
 }
 
 const schemas = doc.components?.schemas ?? {};
-for (const requiredSchema of ['WorkbenchErrorEnvelope', 'WorkbenchEventEnvelope', 'StopDirectiveCategory', 'WakeupDisposition']) {
+for (const requiredSchema of ['WorkbenchErrorEnvelope', 'WorkbenchEventEnvelope', 'StopDirectiveCategory', 'WakeupDisposition', 'SessionContext']) {
   if (!(requiredSchema in schemas)) {
     console.error(`Missing required schema: ${requiredSchema}`);
     process.exit(1);
   }
+}
+
+const context = doc.paths['/api/workbench/v1/sessions/{id}/context']?.get;
+const features = schemas.CapabilitiesResponse?.properties?.features;
+if (context?.operationId !== 'getSessionContext' ||
+    context.responses?.['200']?.content?.['application/json']?.schema?.$ref !== '#/components/schemas/SessionContext' ||
+    features?.properties?.session_context_read?.type !== 'boolean' ||
+    features.required?.includes('session_context_read')) {
+  console.error('Expected session context GET and optional read capability');
+  process.exit(1);
 }
 
 const lowered = raw.toLowerCase();
@@ -59,8 +69,8 @@ const sha256 = (text) => createHash('sha256').update(normalizeLf(text), 'utf8').
 const localHash = sha256(raw);
 
 const siblingCandidates = [
-  resolve(rootDir, '../zen-agent/.worktrees/v0.34.0-remote-mcp-write/docs/contracts/workbench-v1.openapi.json'),
   resolve(rootDir, '../zen-agent/docs/contracts/workbench-v1.openapi.json'),
+  resolve(rootDir, '../zen-agent/.worktrees/v0.34.0-remote-mcp-write/docs/contracts/workbench-v1.openapi.json'),
 ];
 
 const siblingPath = siblingCandidates.find((candidate) => existsSync(candidate));
@@ -72,7 +82,7 @@ if (siblingPath) {
     );
     process.exit(1);
   }
-  console.log(`Contract OK: 54 paths / 62 operations, SHA-256 ${localHash.slice(0, 12)} matches ${siblingPath}`);
+  console.log(`Contract OK: 55 paths / 63 operations, SHA-256 ${localHash.slice(0, 12)} matches ${siblingPath}`);
 } else {
-  console.log(`Contract OK: 54 paths / 62 operations, SHA-256 ${localHash.slice(0, 12)} (no sibling zen-agent contract found)`);
+  console.log(`Contract OK: 55 paths / 63 operations, SHA-256 ${localHash.slice(0, 12)} (no sibling zen-agent contract found)`);
 }

@@ -3,7 +3,7 @@
   "info": {
     "title": "Zen Agent Local Workbench API",
     "version": "0.34.0",
-    "description": "Authoritative local personal-edition HTTP + SSE control plane contract for zen-agent (45 distinct paths / 47 operations). Requires loopback listener & peer, exact Host validation, Authorization: Bearer token (zero query tokens, zero cookies), and validated Origin.",
+    "description": "Authoritative local personal-edition HTTP + SSE control plane contract for zen-agent (55 distinct paths / 63 operations). Requires loopback listener & peer, exact Host validation, Authorization: Bearer token (zero query tokens, zero cookies), and validated Origin.",
     "x-schema-version": "zen.workbench/v1",
     "x-error-schema-version": "zen.workbench.error/v1",
     "x-events-schema-version": "zen.workbench.events/v1"
@@ -96,6 +96,25 @@
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/SessionSummary" }
               }
+            }
+          },
+          "default": { "$ref": "#/components/responses/WorkbenchError" }
+        }
+      }
+    },
+    "/api/workbench/v1/sessions/{id}/context": {
+      "get": {
+        "operationId": "getSessionContext",
+        "tags": ["sessions"],
+        "summary": "Read the latest recorded attempt for an authorized Personal session",
+        "description": "Read-only. A final guard does not establish provider receipt. Unknown measurements are null. Missing evidence returns unavailable, incomplete evidence returns partial. Disabled or inaccessible sessions return the standard not-found error.",
+        "parameters": [{ "$ref": "#/components/parameters/SessionId" }],
+        "responses": {
+          "200": {
+            "description": "Recorded context measurements",
+            "headers": { "Cache-Control": { "required": true, "schema": { "type": "string", "const": "no-store" } } },
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/SessionContext" } }
             }
           },
           "default": { "$ref": "#/components/responses/WorkbenchError" }
@@ -1489,6 +1508,50 @@
           "recorded_at": { "type": "string" }
         }
       },
+      "SessionContext": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["state", "estimated_input_units", "actual_input_tokens", "hard_input_limit_units", "source_units", "drop_reasons", "saved_units", "constraint_coverage"],
+        "properties": {
+          "state": { "type": "string", "enum": ["available", "partial", "unavailable"] },
+          "estimated_input_units": { "type": ["integer", "null"], "minimum": 0, "description": "Final guard estimate for the prepared request." },
+          "actual_input_tokens": { "type": ["integer", "null"], "minimum": 0, "description": "Provider-confirmed input usage for this uniquely matched attempt only." },
+          "hard_input_limit_units": { "type": ["integer", "null"], "minimum": 1 },
+          "source_units": {
+            "description": "Estimated units by source in the final prepared request.",
+            "type": ["object", "null"],
+            "propertyNames": {
+              "enum": ["protocol", "unattributed", "system", "tool_schema", "profile", "skill", "memory", "knowledge", "session_projection", "replay", "current_user", "active_tool_chain"]
+            },
+            "additionalProperties": { "type": "integer", "minimum": 0 }
+          },
+          "drop_reasons": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["reason", "count"],
+              "properties": {
+                "reason": {
+                  "type": "string",
+                  "enum": ["low_priority_trimmed", "section_cap_exceeded", "skill.required_context_exceeds_budget", "reactive_compaction", "history_removed", "explicit_unit_cap", "explicit_byte_cap", "budget_exhausted", "lower_priority", "lower_relevance", "minimum_allocation_unsatisfied", "critical_input_exceeds_budget", "provider_window_missing_fallback"]
+                },
+                "count": { "type": "integer", "minimum": 1 }
+              }
+            }
+          },
+          "saved_units": { "type": ["integer", "null"], "description": "Comparable estimate before compression minus the final prepared estimate. May be negative." },
+          "constraint_coverage": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["verified", "required"],
+            "properties": {
+              "verified": { "type": "integer", "minimum": 0 },
+              "required": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      },
       "CapabilitiesResponse": {
         "type": "object",
         "required": ["schema_version", "edition", "workspace_id", "listen_address", "features", "max_sse_connections"],
@@ -1521,6 +1584,7 @@
               "memories"
             ],
             "properties": {
+              "session_context_read": { "type": "boolean", "description": "Hide session inspection when missing or false." },
               "fixed_program": { "type": "boolean" },
               "execpolicy": { "type": "boolean" },
               "output_artifacts": { "type": "boolean" },

@@ -37,8 +37,14 @@ test.describe('Zen Workbench E2E', () => {
   test('2. creates session, renders chat transcript with XSS neutralized, and submits turn', async ({
     page,
   }) => {
+    // A pending approval or plan locks Send. Keep the shared governance fixture for case 3.
+    await page.route('**/sessions/sess-demo-1/approvals?state=pending', (route) =>
+      route.fulfill({ json: { schema_version: 'zen.workbench/v1', items: [] } }));
+    await page.route('**/sessions/sess-demo-1/interaction', (route) =>
+      route.fulfill({ json: { schema_version: 'zen.workbench/v1', interaction: null } }));
     await page.goto(`/#zen_bootstrap=${TOKEN}`);
     await expect(page.getByTestId('chat-timeline')).toBeVisible();
+    await expect(page.getByText('Safe reply', { exact: false })).toBeVisible();
 
     // Verify XSS script tag did not execute and was neutralized
     const xssFlag = await page.evaluate(() => (window as unknown as { __xss?: number }).__xss);
@@ -145,6 +151,63 @@ test.describe('Zen Workbench E2E', () => {
     await expect(opsPanel).toContainText('Recalled canonical workspace guidance');
     await opsPanel.getByLabel('Delete memory Alpha Rule').click();
     await expect(opsPanel).not.toContainText('Alpha Rule');
+  });
+
+  test('reads context only while open and discards a delayed response', async ({ page }, info) => {
+    const path = '/api/workbench/v1/sessions/sess-demo-1/context';
+    const reads: string[] = [];
+    const writes: string[] = [];
+    page.on('request', (req) => {
+      const url = new URL(req.url());
+      if (req.method() !== 'GET') writes.push(req.method() + ' ' + url.pathname);
+      if (url.pathname.endsWith('/context')) reads.push(url.pathname + url.search);
+    });
+    await page.goto(`/#zen_bootstrap=${TOKEN}`);
+    const trigger = page.getByRole('button', { name: 'Session context' });
+    const dialog = page.getByRole('dialog', { name: 'Session context' });
+    await expect(trigger).toBeVisible();
+    expect(reads).toEqual([]);
+
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let finished!: () => void;
+    const settled = new Promise<void>((resolve) => { finished = resolve; });
+    await page.route(path, async (route) => {
+      await held;
+      await route.fulfill({ json: {
+        state: 'partial', estimated_input_units: 991, hard_input_limit_units: 8192,
+        source_units: null, actual_input_tokens: null, saved_units: null,
+        constraint_coverage: null, drop_reasons: [],
+      } });
+      finished();
+    }, { times: 1 });
+    await trigger.press('Enter');
+    await expect(dialog).toContainText('Loading');
+    await expect.poll(() => reads.length).toBe(1);
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+
+    for (const width of [1280, 360]) {
+      await page.setViewportSize({ width, height: 800 });
+      await trigger.click();
+      await expect(dialog).toContainText('5,279 tokens');
+      if (width === 1280) {
+        release();
+        await settled;
+      }
+      await expect(dialog).toContainText('-42 units');
+      await expect(dialog).toContainText('History removed');
+      await expect(dialog).not.toContainText('991 units');
+      const bounds = await dialog.boundingBox();
+      expect(bounds!.x).toBeGreaterThanOrEqual(0);
+      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
+      expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await page.screenshot({ path: info.outputPath(`context-${width}.png`) });
+      await dialog.getByRole('button', { name: 'Close' }).click();
+      await expect(dialog).toBeHidden();
+    }
+    expect(reads).toEqual([path, path, path]);
+    expect(writes).toEqual([]);
   });
 
   test('6. renders compact /embed ZenCopilotPanel route', async ({ page }) => {
