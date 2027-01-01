@@ -44,6 +44,12 @@ export interface EmbeddedSessionOptions {
 
 type EmbeddedHost = () => EmbeddedSessionOptions;
 
+const deniedSession = {
+  sessionMissing: true,
+  activeSession: null,
+  bannerError: 'Session unavailable. Select a session to reconnect.',
+};
+
 interface SessionTurn {
   sequenceNo: number;
   turnId?: string;
@@ -370,6 +376,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
     const { signal } = controller;
     set({
       streamAbort: controller,
+      ...(!host && get().bannerError === deniedSession.bannerError && { bannerError: null }),
       activeSessionId: sessionId,
       activeSession: null,
       latestTurn: null,
@@ -499,12 +506,17 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
       },
       onError: (err) => {
         if (signal.aborted) return;
+        if (!host && (get().client !== client || get().host || get().streamAbort !== controller ||
+            get().activeSessionId !== sessionId)) return;
         if (err.status === 401) {
           get().handleUnauthorized(err.message);
         } else if (host) {
           if (err.status === 403 || err.status === 404) get().stopEventStream();
           set({ connected: err.status === 404, sessionMissing: err.status === 404, authNotice: err.message,
             sseStatus: signal.aborted ? 'closed' : 'reconnecting' });
+        } else if (err.status === 403 || err.status === 404) {
+          get().stopEventStream();
+          set(deniedSession);
         } else {
           set({ bannerError: `${err.code}: ${err.message}` });
         }
@@ -515,10 +527,12 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
   async refreshActiveSession(resetCursor = false) {
     const { client, activeSessionId: sessionId, streamAbort, host, capabilities } = get();
     if (!client || !sessionId || (!get().connected && get().sseStatus !== 'connected')) return;
+    // Only a new selection can rebind a denied standalone session and its stream.
+    if (!host && get().sessionMissing) return;
     const snapshotRequest = get().snapshotRequest + 1;
     set({ snapshotRequest });
     const isCurrent = () => get().streamAbort === streamAbort && get().activeSessionId === sessionId &&
-      get().snapshotRequest === snapshotRequest;
+      get().snapshotRequest === snapshotRequest && get().client === client && get().host === host;
     let readingSession = true;
     try {
       // Check the binding before requesting any history on a host-managed connection.
@@ -568,6 +582,12 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
       if (resetCursor) host?.().onCursorReset?.(sessionId, cursor);
     } catch (err) {
       if (!isCurrent()) return;
+      if (!host && readingSession && err instanceof WorkbenchApiError &&
+          (err.status === 403 || err.status === 404)) {
+        get().stopEventStream();
+        set(deniedSession);
+        return;
+      }
       if (host && readingSession && err instanceof WorkbenchApiError && err.status === 404) {
         get().stopEventStream();
         set({ sessionMissing: true, connected: true });

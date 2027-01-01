@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { WorkbenchApiError, type WorkbenchClient, type CapabilitiesResponse } from '@zen-agent/workbench-sdk';
+import { WorkbenchApiError, WorkbenchClient, type EventStreamOptions, type CapabilitiesResponse } from '@zen-agent/workbench-sdk';
 import { useWorkbenchStore as store } from '../../store/workbenchStore.js';
 import { SessionSidebar } from '../sessions/SessionSidebar.js';
 
@@ -37,6 +37,7 @@ function mount(data: unknown) {
 
 afterEach(() => {
   cleanup();
+  store.getState().stopEventStream();
   store.setState(store.getInitialState(), true);
 });
 
@@ -110,6 +111,89 @@ it.each([
   open();
   await screen.findByText('Unable to read session context.');
   expect(document.body.textContent).not.toMatch(/PRIVATE|5,401/);
+});
+
+async function mountSession() {
+  let stream!: EventStreamOptions;
+  const client = new WorkbenchClient({
+    kind: 'browser-same-origin', supportsCrossPortInstances: false,
+    getCredentials: () => null, setCredentials: () => {},
+    async fetchJson<T>(path: string) {
+      if (/^\/sessions\/[ab]$/.test(path)) return session(path.slice(-1)) as T;
+      if (path.endsWith('/context')) return known as T;
+      return { items: [] } as T;
+    },
+    async openEventStream(_, options) {
+      stream = options;
+      options.onOpen?.();
+      await new Promise<void>((done) => options.signal.addEventListener('abort', () => done(), { once: true }));
+    },
+  });
+  store.setState({ client, connected: true, capabilities: capabilities(true), sessions: [session('a'), session('b')] });
+  await store.getState().selectSession('a');
+  render(<SessionSidebar />);
+  return { client, stream };
+}
+
+it.each([
+  ['session', 403, true], ['session', 404, false],
+  ['stream', 403, false], ['stream', 404, true],
+] as const)('drops evidence on %s denial %i (pending=%s)', async (source, status, pending) => {
+  const { client, stream } = await mountSession();
+  let release!: () => void;
+  const read = vi.spyOn(client, 'getSessionContext');
+  if (pending) read.mockImplementationOnce(() => new Promise((done) => {
+    release = () => done({ ...partial, state: 'partial' });
+  }));
+  open();
+  await screen.findByText(pending ? 'Loading…' : '0 tokens');
+  const error = new WorkbenchApiError(status, 'PRIVATE', 'PRIVATE', false);
+  await act(async () => {
+    if (source === 'stream') stream.onError(error);
+    else {
+      vi.spyOn(client, 'getSession').mockRejectedValueOnce(error);
+      stream.onEvent({
+        schema_version: 'zen.workbench.events/v1', session_id: 'a', sequence_no: 1,
+        event_type: 'TurnCompleted', payload: {}, recorded_at: '2027-01-01T00:00:00Z',
+      });
+    }
+  });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByText('Session context')).toBeNull();
+  expect(read.mock.calls[0]?.[1]?.aborted).toBe(true);
+  expect(store.getState().connected).toBe(true);
+  expect(store.getState().bannerError).not.toContain('PRIVATE');
+  await act(async () => store.getState().selectSession('a'));
+  open();
+  await screen.findByText('0 tokens');
+  if (pending) await act(async () => release());
+  expect(screen.queryByText('Partial')).toBeNull();
+  expect(screen.getByText('0 tokens')).toBeTruthy();
+});
+
+it('preserves current evidence through a transient failure and stale session denials', async () => {
+  const { client, stream } = await mountSession();
+  open();
+  await screen.findByText('0 tokens');
+  vi.spyOn(client, 'getSession').mockRejectedValueOnce(new WorkbenchApiError(503, 'busy', 'Busy', true));
+  await act(async () => store.getState().refreshActiveSession());
+  expect(screen.getByText('0 tokens')).toBeTruthy();
+  let reject!: (reason: unknown) => void;
+  vi.mocked(client.getSession).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+  let stale!: Promise<void>;
+  act(() => { stale = store.getState().refreshActiveSession(); });
+  await act(async () => store.getState().selectSession('b'));
+  open();
+  await screen.findByText('0 tokens');
+  const denied = new WorkbenchApiError(403, 'PRIVATE', 'PRIVATE', false);
+  await act(async () => {
+    stream.onError(denied);
+    reject(denied);
+    await stale;
+    await store.getState().refreshActiveSession();
+  });
+  expect(screen.getByText('0 tokens')).toBeTruthy();
+  expect(store.getState().bannerError).not.toContain('PRIVATE');
 });
 
 it('clears open evidence when the session is missing despite a retained snapshot', async () => {
