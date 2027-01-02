@@ -1,5 +1,16 @@
 import type { ApprovalCard, ApprovalScopeValue } from '@zen-agent/workbench-sdk';
 
+export function webApprovalMessage(code: unknown, pending = false): string | undefined {
+  const guidance = pending
+    ? 'If this request is still pending, select Deny. Then start a new search.'
+    : 'Start a new search.';
+  switch (code) {
+    case 'web.approval_changed': return `The web search approval changed. ${guidance}`;
+    case 'web.approval_expired': return `The web search approval expired. ${guidance}`;
+    default: return undefined;
+  }
+}
+
 const WRITE_ONLY_ONCE_RISKS = new Set([
   'workspace_write',
   'opaque_shell',

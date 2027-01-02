@@ -345,3 +345,18 @@ it('keeps the failed request options when the user subsequently interrupts the s
   await act(async () => { fireEvent.click(byName('Retry in new session')!); });
   expect(turns[1]).toMatchObject({ session: 'B', body: { prompt: question, skill_names: ['skill.safe-execution'] } });
 });
+
+it('restores a failed tool instead of leaving a running card on the current task', async () => {
+  const { streams } = await setup({ running: true });
+  await act(async () => {
+    for (const [sequence_no, event_type] of [[8, 'ToolCallStarted'], [9, 'ToolCallFailed']] as const) {
+      streams[0]!.onEvent({
+        schema_version: 'zen.workbench.events/v1', event_type,
+        session_id: 'A', sequence_no, recorded_at: '2026-12-31T08:28:26Z',
+        payload: { task_id: 'task0', tool_name: 'shell', tool_call_id: 'call-1' },
+      });
+    }
+  });
+  expect(screen.getByRole('group', { name: 'shell' }).textContent).toContain('Tool call failed.');
+  expect(screen.queryByText('Running')).toBeNull();
+});

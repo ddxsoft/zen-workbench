@@ -432,7 +432,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>((set, get) => ({
           // The transcript omits in-progress deltas and tool starts.
           const live = session?.latest_task_id && session.latest_task_id === event.payload.task_id &&
             ['EXECUTING', 'WAITING_TOOL', 'WAITING_APPROVAL', 'WAITING_INTERACTION'].includes(session.latest_task_lifecycle_state ?? '') &&
-            ['AssistantDelta', 'TurnDelta', 'ToolCallStarted', 'ToolCallCompleted'].includes(event.event_type);
+            ['AssistantDelta', 'TurnDelta', 'ToolCallStarted', 'ToolCallCompleted', 'ToolCallFailed'].includes(event.event_type);
           set({
             streamState: live ? nextStream : { ...nextStream, events: prev.events },
             ...(restoredFailure && { latestTurn: outcome }),

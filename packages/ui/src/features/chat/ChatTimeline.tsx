@@ -4,6 +4,8 @@ import { SafeMarkdown } from '../../security/SafeMarkdown.js';
 import { useWorkbenchStore } from '../../store/workbenchStore.js';
 import { ToolCallCard } from './ToolCallCard.js';
 
+const TOOL_RESULTS = new Set(['ToolCallCompleted', 'ToolCallFailed']);
+
 export interface ChatTimelineProps {
   plugins?: WorkbenchHostPlugin[];
 }
@@ -20,9 +22,16 @@ export function ChatTimeline({ plugins = [] }: ChatTimelineProps) {
     })
     .join('');
 
-  const liveToolEvents = streamState.events.filter(
-    (ev) => ev.event_type === 'ToolCallStarted' || ev.event_type === 'ToolCallCompleted'
-  );
+  // During a snapshot refresh, a result may already be present in both sources.
+  const savedTools = new Set(transcript.filter((item) => item.role === 'tool').map((item) => item.sequence_no));
+  const settled = new Set(streamState.events
+    .filter((ev) => TOOL_RESULTS.has(ev.event_type))
+    .map((ev) => ev.payload.tool_call_id));
+  const liveToolEvents = streamState.events.filter((ev) => {
+    if (TOOL_RESULTS.has(ev.event_type)) return !savedTools.has(ev.sequence_no);
+    return ev.event_type === 'ToolCallStarted' &&
+      (!ev.payload.tool_call_id || !settled.has(ev.payload.tool_call_id));
+  });
 
   return (
     <div
@@ -37,6 +46,15 @@ export function ChatTimeline({ plugins = [] }: ChatTimelineProps) {
 
       {transcript.map((item, idx) => {
         const role = item.role ?? 'assistant';
+        if (role === 'tool') {
+          return (
+            <ToolCallCard
+              key={`saved-tool-${item.sequence_no ?? idx}`}
+              title={typeof item.tool_name === 'string' ? item.tool_name : 'Tool output'}
+              payload={item}
+            />
+          );
+        }
         const isUser = role === 'user';
         const content =
           typeof item.text === 'string'
@@ -86,11 +104,7 @@ export function ChatTimeline({ plugins = [] }: ChatTimelineProps) {
       {liveToolEvents.map((ev) => (
         <ToolCallCard
           key={`tool-${ev.sequence_no}`}
-          title={
-            typeof ev.payload.tool_name === 'string'
-              ? ev.payload.tool_name
-              : ev.event_type
-          }
+          title={typeof ev.payload.tool_name === 'string' ? ev.payload.tool_name : 'Tool output'}
           status={ev.event_type}
           payload={ev.payload}
         />

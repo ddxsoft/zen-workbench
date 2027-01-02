@@ -13,7 +13,7 @@ import { useWorkbenchStore } from '../src/store/workbenchStore.js';
 
 afterEach(() => {
   cleanup();
-  useWorkbenchStore.setState({ client: null });
+  useWorkbenchStore.setState(useWorkbenchStore.getInitialState());
 });
 
 function makeCard(overrides: Partial<ApprovalCard>): ApprovalCard {
@@ -123,5 +123,54 @@ describe('ApprovalQueue remote MCP mutation cards', () => {
       expect(refreshActiveSession).toHaveBeenCalled();
       expect(screen.getByText(/MCP grant was revoked \(409\)/i)).toBeTruthy();
     });
+  });
+});
+
+describe('web search approval conflicts', () => {
+  it.each([
+    ['web.approval_changed', /approval.*changed/i],
+    ['web.approval_expired', /approval.*expired/i],
+  ] as const)('explains %s and refreshes without retrying the decision', async (code, explanation) => {
+    const respondApproval = vi.fn().mockRejectedValue(
+      new WorkbenchApiError(409, code, 'private error', false)
+    );
+    const refreshActiveSession = vi.fn().mockResolvedValue(undefined);
+    const card = makeCard({});
+    useWorkbenchStore.setState({
+      client: { respondApproval } as unknown as WorkbenchClient, refreshActiveSession,
+      activeSessionId: card.session_id, pendingApprovals: [card],
+    });
+    render(<ApprovalQueue approvals={[card]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Approve (once)' }));
+    const notice = await screen.findByRole('status');
+    expect(notice.textContent).toMatch(explanation);
+    expect(notice.textContent).toMatch(/still pending.*Deny.*new search/i);
+    expect(notice.textContent).not.toMatch(/MCP|private error|refreshed/i);
+    expect(refreshActiveSession).toHaveBeenCalledTimes(1);
+    expect(respondApproval).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the explanation available when a refresh removes the last pending card', async () => {
+    const card = makeCard({});
+    const respondApproval = async () => {
+      throw new WorkbenchApiError(409, 'web.approval_expired', 'private error', false);
+    };
+    useWorkbenchStore.setState({
+      client: { respondApproval } as unknown as WorkbenchClient,
+      activeSessionId: card.session_id,
+      pendingApprovals: [card],
+      refreshActiveSession: async () => { useWorkbenchStore.setState({ pendingApprovals: [] }); },
+    });
+    function Queue() {
+      const approvals = useWorkbenchStore((s) => s.pendingApprovals);
+      const error = useWorkbenchStore((s) => s.bannerError);
+      return <>{error && <span role="alert">{error}</span>}{approvals.length > 0 && <ApprovalQueue approvals={approvals} />}</>;
+    }
+    render(<Queue />);
+    fireEvent.click(screen.getByRole('button', { name: 'Deny' }));
+    await waitFor(() => expect(screen.queryByRole('button')).toBeNull());
+    const message = screen.getByRole('alert').textContent;
+    expect(message).toMatch(/approval.*expired.*new search/i);
+    expect(message).not.toContain('Deny');
   });
 });

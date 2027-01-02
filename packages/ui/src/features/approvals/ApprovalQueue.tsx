@@ -6,7 +6,7 @@ import {
   type ApprovalScopeValue,
 } from '@zen-agent/workbench-sdk';
 import { useWorkbenchStore } from '../../store/workbenchStore.js';
-import { computeEffectiveApprovalScopes, isWriteOnlyOnceApproval } from './approvalPolicy.js';
+import { computeEffectiveApprovalScopes, isWriteOnlyOnceApproval, webApprovalMessage } from './approvalPolicy.js';
 
 export interface ApprovalQueueProps {
   approvals: ApprovalCard[];
@@ -46,10 +46,19 @@ export function ApprovalQueue({ approvals, onceOnly = false, canApprove = true }
       await refreshActiveSession();
     } catch (err) {
       if (err instanceof WorkbenchApiError && err.status === 409) {
-        setConflictNotice(
-          'Approval state changed or MCP grant was revoked (409). Refreshed latest snapshot.'
-        );
         await refreshActiveSession();
+        const state = useWorkbenchStore.getState();
+        if (state.client !== client || (state.activeSessionId && state.activeSessionId !== card.session_id)) return;
+        const pending = state.pendingApprovals.some((item) => item.approval_request_id === card.approval_request_id);
+        const notice = webApprovalMessage(err.code, pending) ?? (card.server_id || card.mcp_risk_class
+          ? 'Approval state changed or MCP grant was revoked (409).'
+          : 'This approval request has changed (409).');
+        // A refreshed empty queue unmounts this component. Keep the explanation visible in the session.
+        if (state.activeSessionId === card.session_id && state.pendingApprovals.length === 0) {
+          if (!state.bannerError) state.reportError(new Error(notice));
+        } else {
+          setConflictNotice(notice);
+        }
       } else {
         if (onceOnly && err instanceof WorkbenchApiError && (err.status === 401 || err.status >= 500)) {
           useWorkbenchStore.getState().reportError(err);
@@ -64,7 +73,7 @@ export function ApprovalQueue({ approvals, onceOnly = false, canApprove = true }
   return (
     <div className="space-y-2" data-testid="approval-queue">
       {conflictNotice && (
-        <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
+        <div role="status" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
           {conflictNotice}
         </div>
       )}
